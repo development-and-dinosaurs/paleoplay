@@ -45,16 +45,19 @@ type Image struct {
 	Screenshot string
 }
 
-func CreatePost(group ImageGrouping) error {
+// BuildPost gathers everything a post needs from Steam. It is separate from
+// WritePost so callers can find out whether a post is buildable before paying
+// Tinify to compress its images.
+func BuildPost(group ImageGrouping) (PostData, error) {
 	fmt.Printf("  Fetching game details for %s\n", group.SteamId)
 	apiDetails, err := GetGameApiDetails(group.SteamId)
 	if err != nil {
-		return err
+		return PostData{}, err
 	}
 	fmt.Printf("  Fetching store details for %s\n", group.SteamId)
 	storeDetails, err := GetGameStoreDetails(group.SteamId)
 	if err != nil {
-		return err
+		return PostData{}, err
 	}
 	postData := PostData{
 		SteamId:    group.SteamId,
@@ -69,7 +72,7 @@ func CreatePost(group ImageGrouping) error {
 		Tags:       storeDetails.Tags,
 		Paleoplay:  PaleoplayVersion,
 	}
-	return writePost(postData)
+	return postData, nil
 }
 
 var gameApiDetails = make(map[string]GameApiDetails)
@@ -103,12 +106,13 @@ func AugmentPost(postData PostData) {
 	postData.Publishers = apiDetails.Publishers
 	postData.Tags = storeDetails.Tags
 	postData.Paleoplay = PaleoplayVersion
-	if err := writePost(postData); err != nil {
+	if err := WritePost(postData); err != nil {
 		fmt.Println(err)
 	}
 }
 
-func writePost(postData PostData) error {
+// WritePost renders the post to disk.
+func WritePost(postData PostData) error {
 	tmpl, err := template.New("post").Parse(postTemplate)
 	if err != nil {
 		return fmt.Errorf("could not parse post template: %w", err)

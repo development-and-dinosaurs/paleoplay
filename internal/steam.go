@@ -2,6 +2,7 @@ package internal
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -86,6 +87,11 @@ func getPaced(url string) (*http.Response, error) {
 	}
 }
 
+// ErrUnknownApp means Steam has no store entry for the app, which happens for
+// screenshots taken outside a game (the Steam client itself is appid 7). There
+// is no post to build and retrying will never help.
+var ErrUnknownApp = errors.New("no store entry")
+
 func GetGameApiDetails(appId string) (GameApiDetails, error) {
 	resp, err := getPaced("https://store.steampowered.com/api/appdetails?appids=" + appId)
 	if err != nil {
@@ -103,6 +109,9 @@ func GetGameApiDetails(appId string) (GameApiDetails, error) {
 	err = json.Unmarshal(body, &apiResponse)
 	if err != nil {
 		return GameApiDetails{}, fmt.Errorf("could not unmarshal body for %s: %w", appId, err)
+	}
+	if !apiResponse[appId].Success {
+		return GameApiDetails{}, fmt.Errorf("%s: %w", appId, ErrUnknownApp)
 	}
 	genres := make([]string, 0)
 	for _, g := range apiResponse[appId].Data.Genres {
@@ -173,7 +182,8 @@ type GameStoreDetails struct {
 }
 
 type App struct {
-	Data Data `json:"data"`
+	Success bool `json:"success"`
+	Data    Data `json:"data"`
 }
 
 type Data struct {

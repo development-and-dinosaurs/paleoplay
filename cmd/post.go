@@ -50,6 +50,14 @@ for each one with the name of the game and the date of the screenshot.`,
 			fmt.Printf("Publishing post %d of %d: %s on %s (%d images)\n",
 				i+1, len(posts), post.SteamId, post.Date, len(post.Images))
 			urls, err := publishPost(post)
+			if errors.Is(err, internal.ErrUnknownApp) {
+				// Not a game (a screenshot taken in the Steam client, say), so
+				// record it as done rather than retrying it every single run.
+				fmt.Printf("Skipping %s on %s: no Steam store entry, marking as processed\n", post.SteamId, post.Date)
+				published = append(published, internal.Map(post.Images,
+					func(i internal.Image) string { return i.Screenshot })...)
+				continue
+			}
 			if err != nil {
 				fmt.Printf("Skipping post for %s on %s: %v\n", post.SteamId, post.Date, err)
 				failed++
@@ -70,6 +78,12 @@ for each one with the name of the game and the date of the screenshot.`,
 // written and none of its screenshots are recorded, so the next run retries the
 // whole group rather than leaving a post with images missing from it.
 func publishPost(group internal.ImageGrouping) ([]string, error) {
+	// Fetch metadata first: it is free and tells us whether a post is even
+	// buildable, whereas compressing spends Tinify credits we cannot get back.
+	postData, err := internal.BuildPost(group)
+	if err != nil {
+		return nil, err
+	}
 	images := make([][]byte, len(group.Images))
 	errs := make([]error, len(group.Images))
 	var wg sync.WaitGroup
@@ -101,7 +115,7 @@ func publishPost(group internal.ImageGrouping) ([]string, error) {
 		}
 		fmt.Printf("  Wrote %s\n", destination)
 	}
-	if err := internal.CreatePost(group); err != nil {
+	if err := internal.WritePost(postData); err != nil {
 		return nil, err
 	}
 	return internal.Map(group.Images, func(i internal.Image) string { return i.Screenshot }), nil
