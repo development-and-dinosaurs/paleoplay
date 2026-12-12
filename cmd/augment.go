@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/development-and-dinosaurs/paleoplay/internal"
 	"github.com/spf13/cobra"
@@ -31,6 +32,9 @@ Paleoplay.`,
 				fmt.Println(err)
 			}
 			yaml.Unmarshal(contents, &p)
+			if p.IgdbId != "" || strings.EqualFold(p.Platform, "Android") {
+				continue
+			}
 			if p.SteamId == "" {
 				p.SteamId = internal.GetSteamId(p.Game)
 			}

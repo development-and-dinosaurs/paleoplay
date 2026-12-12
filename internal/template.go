@@ -33,7 +33,13 @@ tags:
 {{- range .Tags }}
   - {{ printf "%q" . }}
 {{- end }}
-steamId: {{ .SteamId }}
+steamId:{{ if .SteamId }} {{ .SteamId }}{{ end }}
+{{- if .IgdbId }}
+igdbId: {{ .IgdbId }}
+{{- end }}
+{{- if .Platform }}
+platform: {{ printf "%q" .Platform }}
+{{- end }}
 paleoplay: {{ .Paleoplay }}
 ---
 `

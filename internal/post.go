@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-var PaleoplayVersion = 2
+var PaleoplayVersion = 3
 
 type PostData struct {
 	Date       string   `yaml:"dates"`
@@ -22,6 +22,8 @@ type PostData struct {
 	Franchise  string   `yaml:"franchises"`
 	Tags       []string `yaml:"tags"`
 	SteamId    string   `yaml:"steamId"`
+	IgdbId     string   `yaml:"igdbId"`
+	Platform   string   `yaml:"platform"`
 	Paleoplay  int      `yaml:"paleoplay"`
 }
 
@@ -33,8 +35,17 @@ func (p *PostData) FileName() string {
 
 type ImageGrouping struct {
 	SteamId string
-	Date    string
-	Images  []Image
+	// Game holds the resolved game lookup key for non-Steam sources (e.g. Android).
+	Game   string
+	Date   string
+	Images []Image
+}
+
+func (g ImageGrouping) Label() string {
+	if g.SteamId != "" {
+		return g.SteamId
+	}
+	return g.Game
 }
 
 type Image struct {
@@ -70,6 +81,7 @@ func BuildPost(group ImageGrouping) (PostData, error) {
 		Developers: apiDetails.Developers,
 		Publishers: apiDetails.Publishers,
 		Tags:       storeDetails.Tags,
+		Platform:   "Steam",
 		Paleoplay:  PaleoplayVersion,
 	}
 	return postData, nil
@@ -105,6 +117,9 @@ func AugmentPost(postData PostData) {
 	postData.Developers = apiDetails.Developers
 	postData.Publishers = apiDetails.Publishers
 	postData.Tags = storeDetails.Tags
+	if postData.Platform == "" {
+		postData.Platform = "Steam"
+	}
 	postData.Paleoplay = PaleoplayVersion
 	if err := WritePost(postData); err != nil {
 		fmt.Println(err)
@@ -169,7 +184,7 @@ func DeferRecentGroups(groups []ImageGrouping, now time.Time) []ImageGrouping {
 	kept := make([]ImageGrouping, 0, len(groups))
 	for _, group := range groups {
 		if group.Date >= today {
-			fmt.Printf("Deferring post for %s on %s until the day is complete\n", group.SteamId, group.Date)
+			fmt.Printf("Deferring post for %s on %s until the day is complete\n", group.Label(), group.Date)
 			continue
 		}
 		kept = append(kept, group)

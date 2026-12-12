@@ -74,3 +74,28 @@ func TestFrontMatterApostropheTagUnchanged(t *testing.T) {
 		t.Fatalf("apostrophe tag mangled: %v", fm["tags"])
 	}
 }
+
+func TestFrontMatterAndroidPost(t *testing.T) {
+	fm := renderFrontMatter(t, PostData{
+		Date:       "2026-12-12",
+		Images:     []string{"images/posts/2026-12-12-diablo-immortal-1.webp"},
+		Game:       "Diablo Immortal",
+		Genres:     []string{"Role-playing (RPG)"},
+		Developers: []string{"Blizzard Entertainment", "NetEase Games"},
+		Publishers: []string{"Blizzard Entertainment"},
+		Franchise:  "Diablo",
+		Tags:       []string{"Action", "Fantasy"},
+		IgdbId:     "111469",
+		Platform:   "Android",
+		Paleoplay:  3,
+	})
+	if v, ok := fm["steamId"]; !ok || v != nil {
+		t.Fatalf("steamId should be null for Android post, got %#v", v)
+	}
+	if fm["igdbId"] != 111469 {
+		t.Fatalf("igdbId = %#v, want 111469", fm["igdbId"])
+	}
+	if fm["platform"] != "Android" {
+		t.Fatalf("platform = %#v, want Android", fm["platform"])
+	}
+}
