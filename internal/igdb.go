@@ -1,0 +1,306 @@
+package internal
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const igdbAndroidPlatformID = 34
+
+var (
+	// ErrIGDBNotFound means IGDB returned no matching game for the query.
+	ErrIGDBNotFound = errors.New("game not found on IGDB")
+
+	twitchTokenURL = "https://id.twitch.tv/oauth2/token"
+	igdbGamesURL   = "https://api.igdb.com/v4/games"
+
+	igdbClientID     string
+	igdbClientSecret string
+	igdbAccessToken  string
+
+	igdbMu            sync.Mutex
+	igdbNextRequestAt time.Time
+	igdbCache         = make(map[string]IGDBGame)
+)
+
+// InitIGDB configures the Twitch/IGDB credentials for subsequent lookups.
+func InitIGDB(clientID, clientSecret string) {
+	igdbClientID = clientID
+	igdbClientSecret = clientSecret
+	igdbAccessToken = ""
+	igdbCache = make(map[string]IGDBGame)
+}
+
+type twitchTokenResponse struct {
+	AccessToken string `json:"access_token"`
+	ExpiresIn   int    `json:"expires_in"`
+	TokenType   string `json:"token_type"`
+}
+
+type igdbNamed struct {
+	Name string `json:"name"`
+}
+
+type igdbInvolvedCompany struct {
+	Developer bool      `json:"developer"`
+	Publisher bool      `json:"publisher"`
+	Company   igdbNamed `json:"company"`
+}
+
+type igdbGameResponse struct {
+	ID                int                   `json:"id"`
+	Name              string                `json:"name"`
+	Platforms         []int                 `json:"platforms"`
+	Genres            []igdbNamed           `json:"genres"`
+	Themes            []igdbNamed           `json:"themes"`
+	Franchise         *igdbNamed            `json:"franchise"`
+	Franchises        []igdbNamed           `json:"franchises"`
+	InvolvedCompanies []igdbInvolvedCompany `json:"involved_companies"`
+}
+
+// IGDBGame holds the normalized metadata fetched from IGDB.
+type IGDBGame struct {
+	ID         int
+	Name       string
+	Genres     []string
+	Developers []string
+	Publishers []string
+	Franchise  string
+	Tags       []string
+}
+
+func ensureIGDBToken() (string, error) {
+	if igdbAccessToken != "" {
+		return igdbAccessToken, nil
+	}
+	form := url.Values{}
+	form.Set("client_id", igdbClientID)
+	form.Set("client_secret", igdbClientSecret)
+	form.Set("grant_type", "client_credentials")
+
+	resp, err := httpClient.PostForm(twitchTokenURL, form)
+	if err != nil {
+		return "", fmt.Errorf("could not authenticate with Twitch for IGDB: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return "", fmt.Errorf("Twitch OAuth returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var tokenResp twitchTokenResponse
+	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
+		return "", fmt.Errorf("could not decode Twitch OAuth response: %w", err)
+	}
+	if tokenResp.AccessToken == "" {
+		return "", errors.New("Twitch OAuth response contained no access_token")
+	}
+	igdbAccessToken = tokenResp.AccessToken
+	return igdbAccessToken, nil
+}
+
+func waitForIGDBTurn() {
+	igdbMu.Lock()
+	wait := time.Until(igdbNextRequestAt)
+	if wait < 0 {
+		wait = 0
+	}
+	// IGDB allows 4 requests/sec; 300ms keeps us comfortably under the limit.
+	igdbNextRequestAt = time.Now().Add(wait + 300*time.Millisecond)
+	igdbMu.Unlock()
+	if wait > 0 {
+		time.Sleep(wait)
+	}
+}
+
+// GetIGDBGame looks up a game on IGDB by name, or by explicit ID when query
+// starts with "igdb:" (e.g. "igdb:12345").
+func GetIGDBGame(query string) (IGDBGame, error) {
+	if cached, ok := igdbCache[query]; ok {
+		return cached, nil
+	}
+
+	token, err := ensureIGDBToken()
+	if err != nil {
+		return IGDBGame{}, err
+	}
+
+	const fields = "fields name,platforms,genres.name,themes.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name;"
+	var apicalypse string
+	var searchName string
+
+	if strings.HasPrefix(strings.ToLower(query), "igdb:") {
+		idStr := strings.TrimSpace(query[5:])
+		id, err := strconv.Atoi(idStr)
+		if err != nil {
+			return IGDBGame{}, fmt.Errorf("invalid IGDB override %q: %w", query, err)
+		}
+		apicalypse = fmt.Sprintf("%s where id = %d; limit 1;", fields, id)
+	} else {
+		searchName = query
+		escaped := strings.ReplaceAll(query, `"`, `\"`)
+		apicalypse = fmt.Sprintf(`search "%s"; %s limit 10;`, escaped, fields)
+	}
+
+	waitForIGDBTurn()
+	req, err := http.NewRequest("POST", igdbGamesURL, bytes.NewBufferString(apicalypse))
+	if err != nil {
+		return IGDBGame{}, err
+	}
+	req.Header.Set("Client-ID", igdbClientID)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "text/plain")
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return IGDBGame{}, fmt.Errorf("could not query IGDB for %q: %w", query, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return IGDBGame{}, fmt.Errorf("IGDB returned status %d for %q: %s", resp.StatusCode, query, strings.TrimSpace(string(body)))
+	}
+
+	var results []igdbGameResponse
+	if err := json.NewDecoder(resp.Body).Decode(&results); err != nil {
+		return IGDBGame{}, fmt.Errorf("could not decode IGDB response for %q: %w", query, err)
+	}
+	if len(results) == 0 {
+		return IGDBGame{}, fmt.Errorf("%q: %w", query, ErrIGDBNotFound)
+	}
+
+	chosen := pickBestAndroidMatch(results, searchName)
+	game := normalizeIGDBGame(chosen)
+	igdbCache[query] = game
+	return game, nil
+}
+
+// pickBestAndroidMatch prefers games that match the search name and list Android
+// (platform ID 34), falling back gracefully when IGDB omits the Android tag.
+func pickBestAndroidMatch(results []igdbGameResponse, searchName string) igdbGameResponse {
+	if searchName == "" || len(results) == 1 {
+		return results[0]
+	}
+	for _, r := range results {
+		if strings.EqualFold(r.Name, searchName) && slices.Contains(r.Platforms, igdbAndroidPlatformID) {
+			return r
+		}
+	}
+	for _, r := range results {
+		if slices.Contains(r.Platforms, igdbAndroidPlatformID) {
+			return r
+		}
+	}
+	for _, r := range results {
+		if strings.EqualFold(r.Name, searchName) {
+			return r
+		}
+	}
+	return results[0]
+}
+
+func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
+	genres := make([]string, 0, len(r.Genres))
+	for _, g := range r.Genres {
+		if g.Name != "" {
+			genres = append(genres, g.Name)
+		}
+	}
+
+	tags := make([]string, 0, len(r.Themes))
+	for _, t := range r.Themes {
+		if t.Name != "" {
+			tags = append(tags, t.Name)
+		}
+	}
+
+	var developers, publishers []string
+	for _, ic := range r.InvolvedCompanies {
+		if ic.Company.Name == "" {
+			continue
+		}
+		if ic.Developer && !slices.Contains(developers, ic.Company.Name) {
+			developers = append(developers, ic.Company.Name)
+		}
+		if ic.Publisher && !slices.Contains(publishers, ic.Company.Name) {
+			publishers = append(publishers, ic.Company.Name)
+		}
+	}
+
+	franchise := ""
+	if r.Franchise != nil && r.Franchise.Name != "" {
+		franchise = r.Franchise.Name
+	} else if len(r.Franchises) > 0 {
+		franchise = r.Franchises[0].Name
+	}
+
+	return IGDBGame{
+		ID:         r.ID,
+		Name:       r.Name,
+		Genres:     genres,
+		Developers: developers,
+		Publishers: publishers,
+		Franchise:  franchise,
+		Tags:       tags,
+	}
+}
+
+func looksLikePackageID(s string) bool {
+	if strings.Contains(s, " ") || !strings.Contains(s, ".") {
+		return false
+	}
+	first := strings.ToLower(strings.SplitN(s, ".", 2)[0])
+	return reverseDNSRoots[first]
+}
+
+// BuildAndroidPost resolves the game's title (via Google Play when group.Game is
+// a package ID), fetches metadata from IGDB, populates the destination image
+// filenames on group, and returns the ready-to-write PostData.
+func BuildAndroidPost(group *ImageGrouping) (PostData, error) {
+	query := group.Game
+	if looksLikePackageID(query) {
+		fmt.Printf("  Resolving Google Play title for %s\n", query)
+		title, err := ResolvePlayStoreTitle(query)
+		if err != nil {
+			return PostData{}, err
+		}
+		fmt.Printf("  Resolved %s -> %s\n", query, title)
+		query = title
+	}
+
+	fmt.Printf("  Fetching IGDB details for %s\n", query)
+	game, err := GetIGDBGame(query)
+	if err != nil {
+		return PostData{}, err
+	}
+
+	imagePaths := make([]string, len(group.Images))
+	for i := range group.Images {
+		dest := ImageFileName(group.Date, game.Name, i+1)
+		group.Images[i].Destination = dest
+		imagePaths[i] = "images/posts/" + dest
+	}
+
+	return PostData{
+		Date:       group.Date,
+		Images:     imagePaths,
+		Game:       game.Name,
+		Genres:     game.Genres,
+		Developers: game.Developers,
+		Publishers: game.Publishers,
+		Franchise:  game.Franchise,
+		Tags:       game.Tags,
+		IgdbId:     strconv.Itoa(game.ID),
+		Platform:   "Android",
+		Paleoplay:  PaleoplayVersion,
+	}, nil
+}

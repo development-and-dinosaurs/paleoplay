@@ -1,0 +1,129 @@
+package internal
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestGetIGDBGamePrefersAndroidAndSupportsIDOverride(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(twitchTokenResponse{AccessToken: "test-token"})
+	}))
+	defer tokenSrv.Close()
+
+	igdbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Client-ID") != "cid" || r.Header.Get("Authorization") != "Bearer test-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		q := string(body)
+
+		switch {
+		case strings.Contains(q, `search "Diablo Immortal"`):
+			json.NewEncoder(w).Encode([]igdbGameResponse{
+				{ID: 1, Name: "Diablo Immortal: Collector's Edition", Platforms: []int{6}},
+				{
+					ID:        111469,
+					Name:      "Diablo Immortal",
+					Platforms: []int{6, 34, 39},
+					Genres:    []igdbNamed{{Name: "Role-playing (RPG)"}, {Name: "Hack and slash/Beat 'em up"}},
+					Themes:    []igdbNamed{{Name: "Action"}, {Name: "Fantasy"}},
+					Franchise: &igdbNamed{Name: "Diablo"},
+					InvolvedCompanies: []igdbInvolvedCompany{
+						{Developer: true, Publisher: true, Company: igdbNamed{Name: "Blizzard Entertainment"}},
+						{Developer: true, Publisher: false, Company: igdbNamed{Name: "NetEase Games"}},
+					},
+				},
+			})
+		case strings.Contains(q, "where id = 99999"):
+			json.NewEncoder(w).Encode([]igdbGameResponse{
+				{ID: 99999, Name: "Override Game", Platforms: []int{34}},
+			})
+		default:
+			json.NewEncoder(w).Encode([]igdbGameResponse{})
+		}
+	}))
+	defer igdbSrv.Close()
+
+	origTokenURL, origGamesURL := twitchTokenURL, igdbGamesURL
+	twitchTokenURL, igdbGamesURL = tokenSrv.URL, igdbSrv.URL
+	InitIGDB("cid", "csecret")
+	t.Cleanup(func() {
+		twitchTokenURL, igdbGamesURL = origTokenURL, origGamesURL
+		InitIGDB("", "")
+	})
+
+	game, err := GetIGDBGame("Diablo Immortal")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if game.ID != 111469 || game.Name != "Diablo Immortal" || game.Franchise != "Diablo" {
+		t.Fatalf("unexpected game: %+v", game)
+	}
+	if len(game.Developers) != 2 || len(game.Publishers) != 1 || game.Publishers[0] != "Blizzard Entertainment" {
+		t.Fatalf("unexpected companies: devs=%v pubs=%v", game.Developers, game.Publishers)
+	}
+
+	overrideGame, err := GetIGDBGame("igdb:99999")
+	if err != nil {
+		t.Fatalf("unexpected override error: %v", err)
+	}
+	if overrideGame.ID != 99999 || overrideGame.Name != "Override Game" {
+		t.Fatalf("unexpected override game: %+v", overrideGame)
+	}
+
+	_, err = GetIGDBGame("Nonexistent Game")
+	if !errors.Is(err, ErrIGDBNotFound) {
+		t.Fatalf("err = %v, want ErrIGDBNotFound", err)
+	}
+}
+
+func TestTinifyFile(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/shrink":
+			data, _ := io.ReadAll(r.Body)
+			if !bytes.Equal(data, []byte("fake-png-bytes")) {
+				http.Error(w, "bad body", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Location", srv.URL+"/output/abc")
+			w.WriteHeader(http.StatusCreated)
+		case "/output/abc":
+			w.Write([]byte("fake-webp-bytes"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	origURL := tinifyShrinkURL
+	tinifyShrinkURL = srv.URL + "/shrink"
+	InitTinify("test-key")
+	t.Cleanup(func() {
+		tinifyShrinkURL = origURL
+	})
+
+	imgPath := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(imgPath, []byte("fake-png-bytes"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := TinifyFile(imgPath)
+	if err != nil {
+		t.Fatalf("TinifyFile error: %v", err)
+	}
+	if string(out) != "fake-webp-bytes" {
+		t.Fatalf("got %q, want %q", string(out), "fake-webp-bytes")
+	}
+}

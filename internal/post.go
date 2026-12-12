@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-var PaleoplayVersion = 2
+var PaleoplayVersion = 3
 
 type PostData struct {
 	Date       string   `yaml:"dates"`
@@ -22,6 +22,8 @@ type PostData struct {
 	Franchise  string   `yaml:"franchises"`
 	Tags       []string `yaml:"tags"`
 	SteamId    string   `yaml:"steamId"`
+	IgdbId     string   `yaml:"igdbId"`
+	Platform   string   `yaml:"platform"`
 	Paleoplay  int      `yaml:"paleoplay"`
 }
 
@@ -33,8 +35,17 @@ func (p *PostData) FileName() string {
 
 type ImageGrouping struct {
 	SteamId string
-	Date    string
-	Images  []Image
+	// Game holds the resolved game lookup key for non-Steam sources (e.g. Android).
+	Game   string
+	Date   string
+	Images []Image
+}
+
+func (g ImageGrouping) Label() string {
+	if g.SteamId != "" {
+		return g.SteamId
+	}
+	return g.Game
 }
 
 type Image struct {
@@ -45,14 +56,19 @@ type Image struct {
 	Screenshot string
 }
 
-func CreatePost(group ImageGrouping) error {
+// BuildPost gathers everything a post needs from Steam. It is separate from
+// WritePost so callers can find out whether a post is buildable before paying
+// Tinify to compress its images.
+func BuildPost(group ImageGrouping) (PostData, error) {
+	fmt.Printf("  Fetching game details for %s\n", group.SteamId)
 	apiDetails, err := GetGameApiDetails(group.SteamId)
 	if err != nil {
-		return err
+		return PostData{}, err
 	}
+	fmt.Printf("  Fetching store details for %s\n", group.SteamId)
 	storeDetails, err := GetGameStoreDetails(group.SteamId)
 	if err != nil {
-		return err
+		return PostData{}, err
 	}
 	postData := PostData{
 		SteamId:    group.SteamId,
@@ -65,9 +81,10 @@ func CreatePost(group ImageGrouping) error {
 		Developers: apiDetails.Developers,
 		Publishers: apiDetails.Publishers,
 		Tags:       storeDetails.Tags,
+		Platform:   "Steam",
 		Paleoplay:  PaleoplayVersion,
 	}
-	return writePost(postData)
+	return postData, nil
 }
 
 var gameApiDetails = make(map[string]GameApiDetails)
@@ -100,13 +117,17 @@ func AugmentPost(postData PostData) {
 	postData.Developers = apiDetails.Developers
 	postData.Publishers = apiDetails.Publishers
 	postData.Tags = storeDetails.Tags
+	if postData.Platform == "" {
+		postData.Platform = "Steam"
+	}
 	postData.Paleoplay = PaleoplayVersion
-	if err := writePost(postData); err != nil {
+	if err := WritePost(postData); err != nil {
 		fmt.Println(err)
 	}
 }
 
-func writePost(postData PostData) error {
+// WritePost renders the post to disk.
+func WritePost(postData PostData) error {
 	tmpl, err := template.New("post").Parse(postTemplate)
 	if err != nil {
 		return fmt.Errorf("could not parse post template: %w", err)
@@ -123,6 +144,7 @@ func writePost(postData PostData) error {
 	if err := tmpl.Execute(file, postData); err != nil {
 		return fmt.Errorf("could not write %s: %w", filename, err)
 	}
+	fmt.Printf("  Wrote %s\n", filename)
 	return nil
 }
 
@@ -162,7 +184,7 @@ func DeferRecentGroups(groups []ImageGrouping, now time.Time) []ImageGrouping {
 	kept := make([]ImageGrouping, 0, len(groups))
 	for _, group := range groups {
 		if group.Date >= today {
-			fmt.Printf("Deferring post for %s on %s until the day is complete\n", group.SteamId, group.Date)
+			fmt.Printf("Deferring post for %s on %s until the day is complete\n", group.Label(), group.Date)
 			continue
 		}
 		kept = append(kept, group)

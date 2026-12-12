@@ -2,6 +2,7 @@ package internal
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -35,6 +36,10 @@ var (
 	nextRequestAt time.Time
 )
 
+// httpClient carries a timeout because the default client waits forever, so a
+// single stalled connection would hang the whole run with no output.
+var httpClient = &http.Client{Timeout: 2 * time.Minute}
+
 // waitForTurn spaces requests out across every worker and honours any cooldown
 // a 429 has imposed.
 func waitForTurn() {
@@ -64,7 +69,7 @@ func pauseAll(d time.Duration) {
 func getPaced(url string) (*http.Response, error) {
 	for attempt := 1; ; attempt++ {
 		waitForTurn()
-		resp, err := http.Get(url)
+		resp, err := httpClient.Get(url)
 		if err != nil {
 			return nil, fmt.Errorf("could not get %s: %w", url, err)
 		}
@@ -81,6 +86,11 @@ func getPaced(url string) (*http.Response, error) {
 		pauseAll(rateLimitCooldown)
 	}
 }
+
+// ErrUnknownApp means Steam has no store entry for the app, which happens for
+// screenshots taken outside a game (the Steam client itself is appid 7). There
+// is no post to build and retrying will never help.
+var ErrUnknownApp = errors.New("no store entry")
 
 func GetGameApiDetails(appId string) (GameApiDetails, error) {
 	resp, err := getPaced("https://store.steampowered.com/api/appdetails?appids=" + appId)
@@ -100,6 +110,9 @@ func GetGameApiDetails(appId string) (GameApiDetails, error) {
 	if err != nil {
 		return GameApiDetails{}, fmt.Errorf("could not unmarshal body for %s: %w", appId, err)
 	}
+	if !apiResponse[appId].Success {
+		return GameApiDetails{}, fmt.Errorf("%s: %w", appId, ErrUnknownApp)
+	}
 	genres := make([]string, 0)
 	for _, g := range apiResponse[appId].Data.Genres {
 		genres = append(genres, g.Description)
@@ -117,7 +130,7 @@ var appListResponse AppListResponse = AppListResponse{}
 
 func GetSteamId(game string) (steamId string) {
 	if len(appListResponse.AppList.Apps) == 0 {
-		resp, err := http.Get("http://api.steampowered.com/ISteamApps/GetAppList/v0002/?format=json")
+		resp, err := httpClient.Get("http://api.steampowered.com/ISteamApps/GetAppList/v0002/?format=json")
 		if err != nil {
 			log.Fatalf("could not get app API details: %v", err)
 		}
@@ -169,7 +182,8 @@ type GameStoreDetails struct {
 }
 
 type App struct {
-	Data Data `json:"data"`
+	Success bool `json:"success"`
+	Data    Data `json:"data"`
 }
 
 type Data struct {
