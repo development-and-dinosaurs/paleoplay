@@ -321,3 +321,31 @@ func TestTinifyFile(t *testing.T) {
 		t.Fatalf("got %q, want %q", string(out), "fake-webp-bytes")
 	}
 }
+
+func TestNormalizeCompanyName(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"Square Enix Business Division 3", "Square Enix"},
+		{"Square Enix Creative Business Unit I", "Square Enix"},
+		{"Square Enix Creative Studio 1", "Square Enix"},
+		{"Square Enix 1st Production Department", "Square Enix"},
+		{"Square Enix Product Development Division 1", "Square Enix"},
+		{"Square Enix Montréal", "Square Enix Montréal"},
+		{"Nintendo EPD Production Group No. 8", "Nintendo"},
+		{"Nintendo EAD Software Development Group No.2", "Nintendo"},
+		{"Nintendo Entertainment Planning & Development", "Nintendo"},
+		{"Nintendo Entertainment Analysis & Development", "Nintendo"},
+		{"Capcom Production Studio 1", "Capcom"},
+		{"Capcom Development Division 2", "Capcom"},
+		{"Sega Corporation", "Sega"},
+		{"Ubisoft Montreal", "Ubisoft Montreal"},
+		{"Ubisoft Montpellier", "Ubisoft Montpellier"},
+	}
+	for _, tc := range cases {
+		if got := NormalizeCompanyName(tc.in); got != tc.want {
+			t.Errorf("NormalizeCompanyName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -304,6 +305,41 @@ func pickBestPlatformMatch(results []igdbGameResponse, searchName string, platfo
 	return results[0]
 }
 
+var companyDivisionRules = []struct {
+	pattern *regexp.Regexp
+	parent  string
+}{
+	{
+		pattern: regexp.MustCompile(`(?i)^Square Enix (Business Division|Creative Business Unit|Creative Studio|Product Development Division|\d+(st|nd|rd|th) Production Department)\b`),
+		parent:  "Square Enix",
+	},
+	{
+		pattern: regexp.MustCompile(`(?i)^Nintendo (EPD|EAD|Entertainment Planning & Development|Entertainment Analysis & Development)\b`),
+		parent:  "Nintendo",
+	},
+	{
+		pattern: regexp.MustCompile(`(?i)^Capcom (Production Studio|Development Division)\b`),
+		parent:  "Capcom",
+	},
+	{
+		pattern: regexp.MustCompile(`(?i)^Sega Corporation$`),
+		parent:  "Sega",
+	},
+}
+
+// NormalizeCompanyName collapses anonymous numbered internal divisions (e.g.
+// "Square Enix Business Division 3", "Nintendo EPD Production Group No. 8")
+// into their parent studio while leaving distinct named studios untouched.
+func NormalizeCompanyName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	for _, rule := range companyDivisionRules {
+		if rule.pattern.MatchString(trimmed) {
+			return rule.parent
+		}
+	}
+	return trimmed
+}
+
 func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 	genres := make([]string, 0, len(r.Genres))
 	for _, g := range r.Genres {
@@ -326,11 +362,12 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 		if ic.Company.Name == "" {
 			continue
 		}
-		if ic.Developer && !slices.Contains(developers, ic.Company.Name) {
-			developers = append(developers, ic.Company.Name)
+		company := NormalizeCompanyName(ic.Company.Name)
+		if ic.Developer && !slices.Contains(developers, company) {
+			developers = append(developers, company)
 		}
-		if ic.Publisher && !slices.Contains(publishers, ic.Company.Name) {
-			publishers = append(publishers, ic.Company.Name)
+		if ic.Publisher && !slices.Contains(publishers, company) {
+			publishers = append(publishers, company)
 		}
 	}
 
