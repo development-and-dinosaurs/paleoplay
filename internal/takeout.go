@@ -1,0 +1,421 @@
+package internal
+
+import (
+	"archive/zip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const (
+	takeoutPlaytimeEntry = "Takeout/Google Play Games Services/Global/Playtime.json"
+	takeoutGamesPrefix   = "Takeout/Google Play Games Services/Games/"
+)
+
+// TakeoutPlaytimeFragment is one daily playtime record for an Android package.
+type TakeoutPlaytimeFragment struct {
+	Date        string
+	PackageName string
+	Seconds     int64
+}
+
+// TakeoutUnlockedAchievement is one unlocked achievement from Google Play Games.
+type TakeoutUnlockedAchievement struct {
+	Name       string `json:"name"`
+	UnlockTime int64  `json:"unlockTime"`
+}
+
+// TakeoutData holds the parsed contents of a Google Play Games Takeout archive.
+type TakeoutData struct {
+	Playtime     []TakeoutPlaytimeFragment
+	Achievements map[string][]TakeoutUnlockedAchievement // raw folder game name -> unlocked
+}
+
+// AndroidPlaytimeGame is the per-game summary stored in data/android-playtime.json.
+type AndroidPlaytimeGame struct {
+	Name        string `json:"name"`
+	PackageName string `json:"packageName"`
+	IgdbId      string `json:"igdbId,omitempty"`
+	Minutes     int    `json:"minutes"`
+	Days        int    `json:"days"`
+	FirstPlayed string `json:"firstPlayed"`
+	LastPlayed  string `json:"lastPlayed"`
+}
+
+// AndroidPlaytimeStore is the JSON schema written to data/android-playtime.json.
+type AndroidPlaytimeStore struct {
+	ByGame map[string]AndroidPlaytimeGame `json:"byGame"`
+	Daily  map[string]map[string]int      `json:"daily"`
+}
+
+// AndroidGameAchievements is the per-game achievement record written to
+// data/android-achievements.json.
+type AndroidGameAchievements struct {
+	Name          string                       `json:"name"`
+	UnlockedCount int                          `json:"unlockedCount"`
+	Unlocked      []TakeoutUnlockedAchievement `json:"unlocked"`
+}
+
+type rawTakeoutPlaytime struct {
+	DailyPlaytimes []struct {
+		UserDate struct {
+			Year  int `json:"year"`
+			Month int `json:"month"`
+			Day   int `json:"day"`
+		} `json:"user_date"`
+		Fragments []struct {
+			PackageName  string `json:"package_name"`
+			PlayDuration struct {
+				Seconds int64 `json:"seconds"`
+			} `json:"play_duration"`
+		} `json:"fragments"`
+	} `json:"daily_playtimes"`
+}
+
+type rawTakeoutAchievements struct {
+	Achievements []struct {
+		Name                       string `json:"name"`
+		State                      string `json:"state"`
+		LastUpdatedTimestampMillis int64  `json:"last_updated_timestamp_millis"`
+	} `json:"achievements"`
+}
+
+// FindLatestTakeoutZip scans dir for zip archives and returns the newest one
+// (by filename descending) that contains Google Play Games Playtime.json.
+func FindLatestTakeoutZip(dir string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", fmt.Errorf("could not read takeout dir %s: %w", dir, err)
+	}
+	var zips []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".zip") {
+			continue
+		}
+		zips = append(zips, e.Name())
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(zips)))
+
+	for _, name := range zips {
+		full := filepath.Join(dir, name)
+		if zipContains(full, takeoutPlaytimeEntry) {
+			return full, nil
+		}
+	}
+	return "", fmt.Errorf("no Google Play Games Takeout zip containing %s found in %s", takeoutPlaytimeEntry, dir)
+}
+
+func zipContains(zipPath, target string) bool {
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	for _, f := range r.File {
+		if f.Name == target {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseTakeoutZip reads daily playtime fragments and unlocked achievements from
+// a Google Play Games Services Takeout zip archive.
+func ParseTakeoutZip(zipPath string) (TakeoutData, error) {
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return TakeoutData{}, fmt.Errorf("could not open takeout zip %s: %w", zipPath, err)
+	}
+	defer r.Close()
+
+	out := TakeoutData{
+		Achievements: make(map[string][]TakeoutUnlockedAchievement),
+	}
+
+	for _, f := range r.File {
+		switch {
+		case f.Name == takeoutPlaytimeEntry:
+			raw, err := readZipEntry(f)
+			if err != nil {
+				return TakeoutData{}, err
+			}
+			var parsed rawTakeoutPlaytime
+			if err := json.Unmarshal(raw, &parsed); err != nil {
+				return TakeoutData{}, fmt.Errorf("could not parse %s: %w", f.Name, err)
+			}
+			for _, day := range parsed.DailyPlaytimes {
+				if day.UserDate.Year == 0 {
+					continue
+				}
+				dateStr := fmt.Sprintf("%04d-%02d-%02d", day.UserDate.Year, day.UserDate.Month, day.UserDate.Day)
+				for _, frag := range day.Fragments {
+					if frag.PackageName == "" || frag.PlayDuration.Seconds <= 0 {
+						continue
+					}
+					out.Playtime = append(out.Playtime, TakeoutPlaytimeFragment{
+						Date:        dateStr,
+						PackageName: frag.PackageName,
+						Seconds:     frag.PlayDuration.Seconds,
+					})
+				}
+			}
+
+		case strings.HasPrefix(f.Name, takeoutGamesPrefix) && strings.HasSuffix(f.Name, "/Achievements.json"):
+			rel := strings.TrimPrefix(f.Name, takeoutGamesPrefix)
+			gameFolder := strings.TrimSuffix(rel, "/Achievements.json")
+			if gameFolder == "" || strings.Contains(gameFolder, "/") {
+				continue
+			}
+			raw, err := readZipEntry(f)
+			if err != nil {
+				continue
+			}
+			var parsed rawTakeoutAchievements
+			if err := json.Unmarshal(raw, &parsed); err != nil {
+				continue
+			}
+			var unlocked []TakeoutUnlockedAchievement
+			for _, a := range parsed.Achievements {
+				if !strings.EqualFold(a.State, "UNLOCKED") {
+					continue
+				}
+				ts := a.LastUpdatedTimestampMillis / 1000
+				unlocked = append(unlocked, TakeoutUnlockedAchievement{
+					Name:       strings.TrimSpace(a.Name),
+					UnlockTime: ts,
+				})
+			}
+			if len(unlocked) > 0 {
+				sort.Slice(unlocked, func(i, j int) bool {
+					if unlocked[i].UnlockTime != unlocked[j].UnlockTime {
+						return unlocked[i].UnlockTime < unlocked[j].UnlockTime
+					}
+					return unlocked[i].Name < unlocked[j].Name
+				})
+				out.Achievements[gameFolder] = unlocked
+			}
+		}
+	}
+
+	return out, nil
+}
+
+func readZipEntry(f *zip.File) ([]byte, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(rc)
+}
+
+// ExistingGameSlugs scans postsDir and returns the set of GameSlug(game) values
+// already present in content/posts/.
+func ExistingGameSlugs(postsDir string) (map[string]bool, error) {
+	existing := make(map[string]bool)
+	entries, err := os.ReadDir(postsDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return existing, nil
+		}
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		// Match by game slug extracted from filename YYYY-MM-DD-<slug>.md
+		name := strings.TrimSuffix(entry.Name(), ".md")
+		if len(name) > 11 && name[4] == '-' && name[7] == '-' && name[10] == '-' {
+			existing[name[11:]] = true
+		}
+	}
+	return existing, nil
+}
+
+// ResolveTakeoutPackage resolves an Android package name to a display title
+// (and optional IGDB game) using overrides, Google Play Store, and IGDB.
+func ResolveTakeoutPackage(pkg string, overrides map[string]string) (name string, igdbGame *IGDBGame, ignored bool) {
+	query := pkg
+	if overrides != nil {
+		if v, ok := overrides[pkg]; ok {
+			if strings.EqualFold(v, "ignore") {
+				return "", nil, true
+			}
+			query = v
+		} else if underscore := strings.ReplaceAll(pkg, ".", "_"); overrides[underscore] != "" {
+			v := overrides[underscore]
+			if strings.EqualFold(v, "ignore") {
+				return "", nil, true
+			}
+			query = v
+		}
+	}
+
+	if looksLikePackageID(query) {
+		if title, err := ResolvePlayStoreTitle(query); err == nil && title != "" {
+			query = title
+		}
+	}
+
+	if IGDBConfigured() {
+		if g, err := GetIGDBGame(query); err == nil {
+			return g.Name, &g, false
+		}
+	}
+
+	return query, nil, false
+}
+
+// BuildAndroidTakeoutOutputs aggregates parsed Takeout data into the normalized
+// playtime and achievement stores (and optionally writes backfill posts for
+// Android games meeting minHours that are not yet in content/posts/).
+func BuildAndroidTakeoutOutputs(
+	data TakeoutData,
+	overrides map[string]string,
+	playtimePath string,
+	achievementsPath string,
+	backfill bool,
+	minHours float64,
+) (playtimeGames int, achGames int, backfilled int, err error) {
+	// Aggregate seconds per package and per day.
+	type pkgAgg struct {
+		totalSec int64
+		byDaySec map[string]int64
+	}
+	byPkg := make(map[string]*pkgAgg)
+	for _, f := range data.Playtime {
+		agg, ok := byPkg[f.PackageName]
+		if !ok {
+			agg = &pkgAgg{byDaySec: make(map[string]int64)}
+			byPkg[f.PackageName] = agg
+		}
+		agg.totalSec += f.Seconds
+		agg.byDaySec[f.Date] += f.Seconds
+	}
+
+	// Sort packages deterministically.
+	pkgs := make([]string, 0, len(byPkg))
+	for p := range byPkg {
+		pkgs = append(pkgs, p)
+	}
+	sort.Strings(pkgs)
+
+	ptStore := AndroidPlaytimeStore{
+		ByGame: make(map[string]AndroidPlaytimeGame),
+		Daily:  make(map[string]map[string]int),
+	}
+
+	var existingSlugs map[string]bool
+	if backfill {
+		existingSlugs, _ = ExistingGameSlugs("content/posts")
+	}
+	minMinutes := int(math.Round(minHours * 60))
+
+	for _, pkg := range pkgs {
+		agg := byPkg[pkg]
+		totalMin := int(math.Round(float64(agg.totalSec) / 60.0))
+		if totalMin <= 0 {
+			continue
+		}
+
+		name, igdbGame, ignored := ResolveTakeoutPackage(pkg, overrides)
+		if ignored || name == "" {
+			continue
+		}
+		slug := GameSlug(name)
+		if slug == "" {
+			slug = GameSlug(pkg)
+		}
+
+		dates := make([]string, 0, len(agg.byDaySec))
+		for d, sec := range agg.byDaySec {
+			dates = append(dates, d)
+			mins := int(math.Round(float64(sec) / 60.0))
+			if mins <= 0 {
+				continue
+			}
+			if ptStore.Daily[d] == nil {
+				ptStore.Daily[d] = make(map[string]int)
+			}
+			ptStore.Daily[d][slug] += mins
+		}
+		sort.Strings(dates)
+
+		igdbID := ""
+		if igdbGame != nil && igdbGame.ID > 0 {
+			igdbID = strconv.Itoa(igdbGame.ID)
+		}
+
+		entry := ptStore.ByGame[slug]
+		entry.Name = name
+		entry.PackageName = pkg
+		if igdbID != "" {
+			entry.IgdbId = igdbID
+		}
+		entry.Minutes += totalMin
+		entry.Days += len(dates)
+		if entry.FirstPlayed == "" || dates[0] < entry.FirstPlayed {
+			entry.FirstPlayed = dates[0]
+		}
+		if dates[len(dates)-1] > entry.LastPlayed {
+			entry.LastPlayed = dates[len(dates)-1]
+		}
+		ptStore.ByGame[slug] = entry
+
+		if backfill && totalMin >= minMinutes && !existingSlugs[slug] && igdbGame != nil {
+			postData := PostData{
+				Date:         entry.LastPlayed,
+				Game:         igdbGame.Name,
+				Genres:       igdbGame.Genres,
+				Developers:   igdbGame.Developers,
+				Publishers:   igdbGame.Publishers,
+				Franchise:    igdbGame.Franchise,
+				Tags:         igdbGame.Tags,
+				IgdbId:       igdbID,
+				Platform:     "Android",
+				ReleaseYear:  igdbGame.ReleaseYear,
+				Backfill:     true,
+				Paleoplay:    PaleoplayVersion,
+				CoverImageID: igdbGame.CoverImageID,
+			}
+			if cover, cErr := EnsureCover(postData.Game, "", igdbGame.CoverImageID); cErr == nil {
+				postData.Cover = cover
+			}
+			if wErr := WritePost(postData); wErr == nil {
+				existingSlugs[slug] = true
+				backfilled++
+			}
+		}
+	}
+
+	if err := writeJSONFile(playtimePath, ptStore); err != nil {
+		return 0, 0, backfilled, err
+	}
+
+	achStore := make(map[string]AndroidGameAchievements)
+	for rawName, unlocked := range data.Achievements {
+		cleanName := strings.ReplaceAll(rawName, "_", ":")
+		slug := GameSlug(cleanName)
+		if slug == "" {
+			continue
+		}
+		achStore[slug] = AndroidGameAchievements{
+			Name:          cleanName,
+			UnlockedCount: len(unlocked),
+			Unlocked:      unlocked,
+		}
+	}
+	if err := writeJSONFile(achievementsPath, achStore); err != nil {
+		return len(ptStore.ByGame), 0, backfilled, err
+	}
+
+	return len(ptStore.ByGame), len(achStore), backfilled, nil
+}
