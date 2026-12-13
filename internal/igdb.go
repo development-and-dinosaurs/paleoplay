@@ -19,7 +19,7 @@ const (
 	igdbAndroidPlatformID   = 34
 	igdbPCPlatformID        = 6
 	igdbSteamExternalSource = 1
-	igdbFields              = "fields name,slug,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,cover.image_id,first_release_date,version_parent,parent_game;"
+	igdbFields              = "fields name,slug,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,collections.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,cover.image_id,first_release_date,version_parent,parent_game;"
 )
 
 var (
@@ -85,6 +85,7 @@ type igdbGameResponse struct {
 	PlayerPerspectives []igdbNamed           `json:"player_perspectives"`
 	Franchise          *igdbNamed            `json:"franchise"`
 	Franchises         []igdbNamed           `json:"franchises"`
+	Collections        []igdbNamed           `json:"collections"`
 	InvolvedCompanies  []igdbInvolvedCompany `json:"involved_companies"`
 	Cover              *igdbCover            `json:"cover"`
 	FirstReleaseDate   int64                 `json:"first_release_date"`
@@ -337,6 +338,8 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 		franchise = r.Franchise.Name
 	} else if len(r.Franchises) > 0 {
 		franchise = r.Franchises[0].Name
+	} else if len(r.Collections) > 0 {
+		franchise = r.Collections[0].Name
 	}
 
 	coverImageID := ""
