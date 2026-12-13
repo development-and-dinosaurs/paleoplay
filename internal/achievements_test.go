@@ -102,6 +102,11 @@ func TestSyncAchievementsIncrementalAndPerfected(t *testing.T) {
 				{"name":"ACH_1","percent":65.432},
 				{"name":"ACH_2","percent":12.34}
 			]}}`))
+		case strings.Contains(r.URL.Path, "GetSchemaForGame"):
+			w.Write([]byte(`{"game":{"availableGameStats":{"achievements":[
+				{"name":"ACH_1","icon":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/400/ach1.jpg"},
+				{"name":"ACH_2","icon":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/400/ach2.jpg"}
+			]}}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -142,6 +147,9 @@ func TestSyncAchievementsIncrementalAndPerfected(t *testing.T) {
 	}
 	if len(portal.Unlocked) != 2 || portal.Unlocked[0].Rarity != 65.4 || portal.Unlocked[1].Rarity != 12.3 {
 		t.Fatalf("unexpected Portal rarities: %+v", portal.Unlocked)
+	}
+	if portal.Unlocked[0].Icon == "" || portal.Unlocked[1].Icon == "" {
+		t.Fatalf("expected Portal achievement icons, got %+v", portal.Unlocked)
 	}
 	if store["999"].Total != 0 {
 		t.Fatalf("expected 0 total for achievement-less game, got %+v", store["999"])
