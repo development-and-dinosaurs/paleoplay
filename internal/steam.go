@@ -93,7 +93,7 @@ func getPaced(url string) (*http.Response, error) {
 var ErrUnknownApp = errors.New("no store entry")
 
 func GetGameApiDetails(appId string) (GameApiDetails, error) {
-	resp, err := getPaced("https://store.steampowered.com/api/appdetails?appids=" + appId)
+	resp, err := getPaced("https://store.steampowered.com/api/appdetails?appids=" + appId + "&l=english")
 	if err != nil {
 		return GameApiDetails{}, fmt.Errorf("could not get app API details for %s: %w", appId, err)
 	}
