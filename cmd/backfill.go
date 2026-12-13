@@ -159,6 +159,7 @@ are automatically skipped.`,
 			fmt.Printf("[%d/%d] Backfilling %s -> %s [%s]\n", i+1, len(missing), label, date, source)
 			postData, err := internal.BuildPost(internal.ImageGrouping{
 				SteamId: t.SteamID,
+				Game:    t.Name,
 				Date:    date,
 			})
 			if err != nil {

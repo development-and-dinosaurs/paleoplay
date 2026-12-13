@@ -70,43 +70,54 @@ func firstNonEmptySlice(primary, fallback []string) []string {
 	return fallback
 }
 
-// BuildPost gathers everything a post needs for a Steam screenshot group. When
-// IGDB is configured, genres, developers, publishers, franchise, and tags are
-// sourced from IGDB (falling back to Steam if IGDB is missing a field or does
-// not have the game). It is separate from WritePost so callers can find out
-// whether a post is buildable before paying Tinify to compress its images.
+// BuildPost gathers everything a game record needs for a Steam session. When
+// IGDB is configured it queries IGDB first (avoiding unnecessary Steam store
+// calls and supporting delisted Steam games), falling back to Steam appdetails
+// only when IGDB is unconfigured, misses the game, or omits a field.
 func BuildPost(group ImageGrouping) (PostData, error) {
-	fmt.Printf("  Fetching game details for %s\n", group.SteamId)
-	apiDetails, err := GetGameApiDetails(group.SteamId)
-	if err != nil {
-		return PostData{}, err
-	}
-
 	postData := PostData{
 		SteamId:   group.SteamId,
 		Date:      group.Date,
 		Images:    Map(group.Images, func(i Image) string { return "images/posts/" + i.Destination }),
-		Game:      apiDetails.Name,
+		Game:      group.Game,
 		Platform:  "Steam",
 		Paleoplay: PaleoplayVersion,
 	}
 
 	if IGDBConfigured() {
-		fmt.Printf("  Fetching IGDB details for Steam app %s (%s)\n", group.SteamId, apiDetails.Name)
-		igdbGame, err := GetIGDBGameBySteamID(group.SteamId, apiDetails.Name)
+		fmt.Printf("  Fetching IGDB details for Steam app %s (%s)\n", group.SteamId, group.Game)
+		igdbGame, err := GetIGDBGameBySteamID(group.SteamId, group.Game)
 		if err == nil {
+			if postData.Game == "" {
+				postData.Game = igdbGame.Name
+			}
 			postData.IgdbId = strconv.Itoa(igdbGame.ID)
-			postData.Genres = firstNonEmptySlice(igdbGame.Genres, apiDetails.Genres)
-			postData.Developers = firstNonEmptySlice(igdbGame.Developers, apiDetails.Developers)
-			postData.Publishers = firstNonEmptySlice(igdbGame.Publishers, apiDetails.Publishers)
+			postData.Genres = igdbGame.Genres
+			postData.Developers = igdbGame.Developers
+			postData.Publishers = igdbGame.Publishers
 			postData.Franchise = igdbGame.Franchise
 			postData.Tags = igdbGame.Tags
 			postData.ReleaseYear = igdbGame.ReleaseYear
 			postData.CoverImageID = igdbGame.CoverImageID
+
+			if len(postData.Genres) == 0 || len(postData.Developers) == 0 || len(postData.Publishers) == 0 {
+				if apiDetails, apiErr := cachedSteamApiDetails(group.SteamId); apiErr == nil {
+					postData.Genres = firstNonEmptySlice(postData.Genres, apiDetails.Genres)
+					postData.Developers = firstNonEmptySlice(postData.Developers, apiDetails.Developers)
+					postData.Publishers = firstNonEmptySlice(postData.Publishers, apiDetails.Publishers)
+				}
+			}
 			return postData, nil
 		}
-		fmt.Printf("  IGDB lookup failed for %s (%s), falling back to Steam: %v\n", group.SteamId, apiDetails.Name, err)
+		fmt.Printf("  IGDB lookup failed for %s (%s), falling back to Steam: %v\n", group.SteamId, group.Game, err)
 	}
+
+	fmt.Printf("  Fetching game details for %s\n", group.SteamId)
+	apiDetails, err := cachedSteamApiDetails(group.SteamId)
+	if err != nil {
+		return PostData{}, err
+	}
+	postData.Game = apiDetails.Name
 
 	fmt.Printf("  Fetching store details for %s\n", group.SteamId)
 	storeDetails, err := GetGameStoreDetails(group.SteamId)
@@ -334,6 +345,7 @@ func GroupScreenshots(screenshots []Screenshot) (imageGroupings []ImageGrouping)
 		}
 		imageGrouping := ImageGrouping{
 			SteamId: v[0].SteamId,
+			Game:    v[0].Game,
 			Date:    v[0].Date.Format("2006-01-02"),
 			Images:  images,
 		}
