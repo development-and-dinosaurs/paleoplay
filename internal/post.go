@@ -4,18 +4,18 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
 )
 
-var PaleoplayVersion = 3
+var PaleoplayVersion = 4
 
 type PostData struct {
 	Date       string   `yaml:"dates"`
 	Images     []string `yaml:"images"`
 	Game       string   `yaml:"games"`
-	Price      float64  `yaml:"price"`
 	Genres     []string `yaml:"genres"`
 	Developers []string `yaml:"developers"`
 	Publishers []string `yaml:"publishers"`
@@ -56,51 +56,132 @@ type Image struct {
 	Screenshot string
 }
 
-// BuildPost gathers everything a post needs from Steam. It is separate from
-// WritePost so callers can find out whether a post is buildable before paying
-// Tinify to compress its images.
+func firstNonEmptySlice(primary, fallback []string) []string {
+	if len(primary) > 0 {
+		return primary
+	}
+	return fallback
+}
+
+// BuildPost gathers everything a post needs for a Steam screenshot group. When
+// IGDB is configured, genres, developers, publishers, franchise, and tags are
+// sourced from IGDB (falling back to Steam if IGDB is missing a field or does
+// not have the game). It is separate from WritePost so callers can find out
+// whether a post is buildable before paying Tinify to compress its images.
 func BuildPost(group ImageGrouping) (PostData, error) {
 	fmt.Printf("  Fetching game details for %s\n", group.SteamId)
 	apiDetails, err := GetGameApiDetails(group.SteamId)
 	if err != nil {
 		return PostData{}, err
 	}
+
+	postData := PostData{
+		SteamId:   group.SteamId,
+		Date:      group.Date,
+		Images:    Map(group.Images, func(i Image) string { return "images/posts/" + i.Destination }),
+		Game:      apiDetails.Name,
+		Platform:  "Steam",
+		Paleoplay: PaleoplayVersion,
+	}
+
+	if IGDBConfigured() {
+		fmt.Printf("  Fetching IGDB details for Steam app %s (%s)\n", group.SteamId, apiDetails.Name)
+		igdbGame, err := GetIGDBGameBySteamID(group.SteamId, apiDetails.Name)
+		if err == nil {
+			postData.IgdbId = strconv.Itoa(igdbGame.ID)
+			postData.Genres = firstNonEmptySlice(igdbGame.Genres, apiDetails.Genres)
+			postData.Developers = firstNonEmptySlice(igdbGame.Developers, apiDetails.Developers)
+			postData.Publishers = firstNonEmptySlice(igdbGame.Publishers, apiDetails.Publishers)
+			postData.Franchise = igdbGame.Franchise
+			postData.Tags = igdbGame.Tags
+			return postData, nil
+		}
+		fmt.Printf("  IGDB lookup failed for %s (%s), falling back to Steam: %v\n", group.SteamId, apiDetails.Name, err)
+	}
+
 	fmt.Printf("  Fetching store details for %s\n", group.SteamId)
 	storeDetails, err := GetGameStoreDetails(group.SteamId)
 	if err != nil {
 		return PostData{}, err
 	}
-	postData := PostData{
-		SteamId:    group.SteamId,
-		Date:       group.Date,
-		Images:     Map(group.Images, func(i Image) string { return "images/posts/" + i.Destination }),
-		Game:       apiDetails.Name,
-		Franchise:  storeDetails.Franchise,
-		Price:      float64(apiDetails.Price) / 100,
-		Genres:     apiDetails.Genres,
-		Developers: apiDetails.Developers,
-		Publishers: apiDetails.Publishers,
-		Tags:       storeDetails.Tags,
-		Platform:   "Steam",
-		Paleoplay:  PaleoplayVersion,
-	}
+	postData.Franchise = storeDetails.Franchise
+	postData.Genres = apiDetails.Genres
+	postData.Developers = apiDetails.Developers
+	postData.Publishers = apiDetails.Publishers
+	postData.Tags = storeDetails.Tags
 	return postData, nil
 }
 
 var gameApiDetails = make(map[string]GameApiDetails)
 var gameStoreDetails = make(map[string]GameStoreDetails)
 
+func cachedSteamApiDetails(steamId string) (GameApiDetails, error) {
+	if details, ok := gameApiDetails[steamId]; ok {
+		return details, nil
+	}
+	details, err := GetGameApiDetails(steamId)
+	if err != nil {
+		return GameApiDetails{}, err
+	}
+	gameApiDetails[steamId] = details
+	return details, nil
+}
+
 func AugmentPost(postData PostData) {
-	steamId := postData.SteamId
-	apiDetails, inCache := gameApiDetails[steamId]
-	if !inCache {
-		var err error
-		apiDetails, err = GetGameApiDetails(steamId)
+	if postData.SteamId == "" && postData.IgdbId != "" {
+		if !IGDBConfigured() {
+			return
+		}
+		igdbGame, err := GetIGDBGame("igdb:" + postData.IgdbId)
 		if err != nil {
 			fmt.Println(err)
 			return
 		}
-		gameApiDetails[steamId] = apiDetails
+		postData.Genres = firstNonEmptySlice(igdbGame.Genres, postData.Genres)
+		postData.Developers = firstNonEmptySlice(igdbGame.Developers, postData.Developers)
+		postData.Publishers = firstNonEmptySlice(igdbGame.Publishers, postData.Publishers)
+		postData.Franchise = igdbGame.Franchise
+		postData.Tags = igdbGame.Tags
+		postData.Paleoplay = PaleoplayVersion
+		if err := WritePost(postData); err != nil {
+			fmt.Println(err)
+		}
+		return
+	}
+
+	steamId := postData.SteamId
+	if IGDBConfigured() {
+		igdbGame, err := GetIGDBGameBySteamID(steamId, postData.Game)
+		if err == nil {
+			postData.IgdbId = strconv.Itoa(igdbGame.ID)
+			postData.Genres = igdbGame.Genres
+			postData.Developers = igdbGame.Developers
+			postData.Publishers = igdbGame.Publishers
+			postData.Franchise = igdbGame.Franchise
+			postData.Tags = igdbGame.Tags
+			if len(postData.Genres) == 0 || len(postData.Developers) == 0 || len(postData.Publishers) == 0 {
+				if apiDetails, err := cachedSteamApiDetails(steamId); err == nil {
+					postData.Genres = firstNonEmptySlice(postData.Genres, apiDetails.Genres)
+					postData.Developers = firstNonEmptySlice(postData.Developers, apiDetails.Developers)
+					postData.Publishers = firstNonEmptySlice(postData.Publishers, apiDetails.Publishers)
+				}
+			}
+			if postData.Platform == "" {
+				postData.Platform = "Steam"
+			}
+			postData.Paleoplay = PaleoplayVersion
+			if err := WritePost(postData); err != nil {
+				fmt.Println(err)
+			}
+			return
+		}
+		fmt.Printf("  IGDB lookup failed for %s (%s), falling back to Steam: %v\n", steamId, postData.Game, err)
+	}
+
+	apiDetails, err := cachedSteamApiDetails(steamId)
+	if err != nil {
+		fmt.Println(err)
+		return
 	}
 	storeDetails, inCache := gameStoreDetails[steamId]
 	if !inCache {
@@ -112,8 +193,8 @@ func AugmentPost(postData PostData) {
 			return
 		}
 	}
-	postData.Price = float64(apiDetails.Price) / 100
 	postData.Franchise = storeDetails.Franchise
+	postData.Genres = apiDetails.Genres
 	postData.Developers = apiDetails.Developers
 	postData.Publishers = apiDetails.Publishers
 	postData.Tags = storeDetails.Tags

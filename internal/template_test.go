@@ -98,4 +98,7 @@ func TestFrontMatterAndroidPost(t *testing.T) {
 	if fm["platform"] != "Android" {
 		t.Fatalf("platform = %#v, want Android", fm["platform"])
 	}
+	if _, hasPrice := fm["price"]; hasPrice {
+		t.Fatalf("price should not be emitted in front matter, got %#v", fm["price"])
+	}
 }

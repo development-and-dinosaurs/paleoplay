@@ -32,12 +32,14 @@ func TestGetIGDBGamePrefersAndroidAndSupportsIDOverride(t *testing.T) {
 			json.NewEncoder(w).Encode([]igdbGameResponse{
 				{ID: 1, Name: "Diablo Immortal: Collector's Edition", Platforms: []int{6}},
 				{
-					ID:        111469,
-					Name:      "Diablo Immortal",
-					Platforms: []int{6, 34, 39},
-					Genres:    []igdbNamed{{Name: "Role-playing (RPG)"}, {Name: "Hack and slash/Beat 'em up"}},
-					Themes:    []igdbNamed{{Name: "Action"}, {Name: "Fantasy"}},
-					Franchise: &igdbNamed{Name: "Diablo"},
+					ID:                 111469,
+					Name:               "Diablo Immortal",
+					Platforms:          []int{6, 34, 39},
+					Genres:             []igdbNamed{{Name: "Role-playing (RPG)"}, {Name: "Hack and slash/Beat 'em up"}},
+					Themes:             []igdbNamed{{Name: "Action"}, {Name: "Fantasy"}},
+					GameModes:          []igdbNamed{{Name: "Single player"}, {Name: "Multiplayer"}},
+					PlayerPerspectives: []igdbNamed{{Name: "Bird view / Isometric"}},
+					Franchise:          &igdbNamed{Name: "Diablo"},
 					InvolvedCompanies: []igdbInvolvedCompany{
 						{Developer: true, Publisher: true, Company: igdbNamed{Name: "Blizzard Entertainment"}},
 						{Developer: true, Publisher: false, Company: igdbNamed{Name: "NetEase Games"}},
@@ -72,6 +74,15 @@ func TestGetIGDBGamePrefersAndroidAndSupportsIDOverride(t *testing.T) {
 	if len(game.Developers) != 2 || len(game.Publishers) != 1 || game.Publishers[0] != "Blizzard Entertainment" {
 		t.Fatalf("unexpected companies: devs=%v pubs=%v", game.Developers, game.Publishers)
 	}
+	wantTags := []string{"Action", "Fantasy", "Single player", "Multiplayer", "Bird view / Isometric"}
+	if len(game.Tags) != len(wantTags) {
+		t.Fatalf("tags = %v, want %v", game.Tags, wantTags)
+	}
+	for i, w := range wantTags {
+		if game.Tags[i] != w {
+			t.Fatalf("tags[%d] = %q, want %q", i, game.Tags[i], w)
+		}
+	}
 
 	overrideGame, err := GetIGDBGame("igdb:99999")
 	if err != nil {
@@ -84,6 +95,79 @@ func TestGetIGDBGamePrefersAndroidAndSupportsIDOverride(t *testing.T) {
 	_, err = GetIGDBGame("Nonexistent Game")
 	if !errors.Is(err, ErrIGDBNotFound) {
 		t.Fatalf("err = %v, want ErrIGDBNotFound", err)
+	}
+}
+
+func TestGetIGDBGameBySteamID(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(twitchTokenResponse{AccessToken: "test-token"})
+	}))
+	defer tokenSrv.Close()
+
+	extSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := string(body)
+		if strings.Contains(q, `uid = "2324650"`) {
+			json.NewEncoder(w).Encode([]igdbExternalGameResponse{{Game: 243385}})
+			return
+		}
+		json.NewEncoder(w).Encode([]igdbExternalGameResponse{})
+	}))
+	defer extSrv.Close()
+
+	gamesSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := string(body)
+		switch {
+		case strings.Contains(q, "where id = (243385)"):
+			json.NewEncoder(w).Encode([]igdbGameResponse{{
+				ID:                 243385,
+				Name:               "The Murder of Sonic the Hedgehog",
+				Platforms:          []int{6},
+				Genres:             []igdbNamed{{Name: "Visual Novel"}},
+				Themes:             []igdbNamed{{Name: "Comedy"}, {Name: "Mystery"}},
+				GameModes:          []igdbNamed{{Name: "Single player"}},
+				PlayerPerspectives: []igdbNamed{{Name: "Text"}},
+				Franchises:         []igdbNamed{{Name: "Sonic The Hedgehog"}},
+			}})
+		case strings.Contains(q, `search "Unlinked Steam Game"`):
+			json.NewEncoder(w).Encode([]igdbGameResponse{{
+				ID:        777,
+				Name:      "Unlinked Steam Game",
+				Platforms: []int{6},
+				Themes:    []igdbNamed{{Name: "Fantasy"}},
+			}})
+		default:
+			json.NewEncoder(w).Encode([]igdbGameResponse{})
+		}
+	}))
+	defer gamesSrv.Close()
+
+	origTokenURL, origGamesURL, origExtURL := twitchTokenURL, igdbGamesURL, igdbExternalGamesURL
+	twitchTokenURL, igdbGamesURL, igdbExternalGamesURL = tokenSrv.URL, gamesSrv.URL, extSrv.URL
+	InitIGDB("cid", "csecret")
+	t.Cleanup(func() {
+		twitchTokenURL, igdbGamesURL, igdbExternalGamesURL = origTokenURL, origGamesURL, origExtURL
+		InitIGDB("", "")
+	})
+
+	game, err := GetIGDBGameBySteamID("2324650", "The Murder of Sonic the Hedgehog")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if game.ID != 243385 || game.Franchise != "Sonic The Hedgehog" {
+		t.Fatalf("unexpected game: %+v", game)
+	}
+	if len(game.Tags) != 4 || game.Tags[0] != "Comedy" || game.Tags[3] != "Text" {
+		t.Fatalf("unexpected tags: %v", game.Tags)
+	}
+
+	fallback, err := GetIGDBGameBySteamID("9999999", "Unlinked Steam Game")
+	if err != nil {
+		t.Fatalf("unexpected fallback error: %v", err)
+	}
+	if fallback.ID != 777 || len(fallback.Tags) != 1 || fallback.Tags[0] != "Fantasy" {
+		t.Fatalf("unexpected fallback game: %+v", fallback)
 	}
 }
 

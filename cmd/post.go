@@ -23,11 +23,22 @@ for each one with the name of the game and the date of the screenshot.`,
 		user := cmd.Flag("user").Value.String()
 		tinifyApiKey := cmd.Flag("tinify-api-key").Value.String()
 		steamApiKey := cmd.Flag("steam-api-key").Value.String()
+		igdbClientID := cmd.Flag("igdb-client-id").Value.String()
+		igdbClientSecret := cmd.Flag("igdb-client-secret").Value.String()
+		if igdbClientID == "" {
+			igdbClientID = os.Getenv("IGDB_CLIENT_ID")
+		}
+		if igdbClientSecret == "" {
+			igdbClientSecret = os.Getenv("IGDB_CLIENT_SECRET")
+		}
 		maxImages, _ := cmd.Flags().GetInt("max-images")
 		state := internal.ReadState()
 		fmt.Printf("Read %d already processed screenshots from state\n", len(state))
 		internal.InitSteamApi(steamApiKey)
 		internal.InitSteam(state)
+		if igdbClientID != "" && igdbClientSecret != "" {
+			internal.InitIGDB(igdbClientID, igdbClientSecret)
+		}
 		screenshots, err := internal.PullPublicScreenshots(user)
 		if err != nil {
 			return err
@@ -129,6 +140,8 @@ func init() {
 	postCmd.MarkFlagRequired("tinify-api-key")
 	postCmd.Flags().StringP("steam-api-key", "s", "", "The Steam Web API key to use (required)")
 	postCmd.MarkFlagRequired("steam-api-key")
+	postCmd.Flags().String("igdb-client-id", "", "Optional Twitch/IGDB Client ID for curated genres, franchises, and tags (falls back to IGDB_CLIENT_ID)")
+	postCmd.Flags().String("igdb-client-secret", "", "Optional Twitch/IGDB Client Secret (falls back to IGDB_CLIENT_SECRET)")
 	postCmd.Flags().Int("max-images", 100,
 		"Maximum images to compress in one run, rounded down to whole posts (0 for no limit)")
 }
