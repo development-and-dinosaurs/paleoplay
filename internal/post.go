@@ -10,27 +10,35 @@ import (
 	"time"
 )
 
-var PaleoplayVersion = 4
+var PaleoplayVersion = 5
 
 type PostData struct {
-	Date       string   `yaml:"dates"`
-	Images     []string `yaml:"images"`
-	Game       string   `yaml:"games"`
-	Genres     []string `yaml:"genres"`
-	Developers []string `yaml:"developers"`
-	Publishers []string `yaml:"publishers"`
-	Franchise  string   `yaml:"franchises"`
-	Tags       []string `yaml:"tags"`
-	SteamId    string   `yaml:"steamId"`
-	IgdbId     string   `yaml:"igdbId"`
-	Platform   string   `yaml:"platform"`
-	Paleoplay  int      `yaml:"paleoplay"`
+	Date         string   `yaml:"dates"`
+	Images       []string `yaml:"images"`
+	Game         string   `yaml:"games"`
+	Genres       []string `yaml:"genres"`
+	Developers   []string `yaml:"developers"`
+	Publishers   []string `yaml:"publishers"`
+	Franchise    string   `yaml:"franchises"`
+	Tags         []string `yaml:"tags"`
+	SteamId      string   `yaml:"steamId"`
+	IgdbId       string   `yaml:"igdbId"`
+	Platform     string   `yaml:"platform"`
+	Cover        string   `yaml:"cover"`
+	Backfill     bool     `yaml:"backfill"`
+	Paleoplay    int      `yaml:"paleoplay"`
+	CoverImageID string   `yaml:"-"`
+}
+
+// GameSlug returns the filesystem-safe slug for a game title, matching the
+// game portion of post and image filenames.
+func GameSlug(game string) string {
+	s := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(game), " ", "-"))
+	return regex.ReplaceAllString(s, "")
 }
 
 func (p *PostData) FileName() string {
-	game := strings.ToLower(strings.ReplaceAll(p.Game, " ", "-"))
-	date := p.Date
-	return fmt.Sprintf("%s-%s.md", date, regex.ReplaceAllString(game, ""))
+	return fmt.Sprintf("%s-%s.md", p.Date, GameSlug(p.Game))
 }
 
 type ImageGrouping struct {
@@ -94,6 +102,7 @@ func BuildPost(group ImageGrouping) (PostData, error) {
 			postData.Publishers = firstNonEmptySlice(igdbGame.Publishers, apiDetails.Publishers)
 			postData.Franchise = igdbGame.Franchise
 			postData.Tags = igdbGame.Tags
+			postData.CoverImageID = igdbGame.CoverImageID
 			return postData, nil
 		}
 		fmt.Printf("  IGDB lookup failed for %s (%s), falling back to Steam: %v\n", group.SteamId, apiDetails.Name, err)
@@ -142,6 +151,9 @@ func AugmentPost(postData PostData) {
 		postData.Publishers = firstNonEmptySlice(igdbGame.Publishers, postData.Publishers)
 		postData.Franchise = igdbGame.Franchise
 		postData.Tags = igdbGame.Tags
+		if cover, err := EnsureCover(postData.Game, "", igdbGame.CoverImageID); err == nil {
+			postData.Cover = cover
+		}
 		postData.Paleoplay = PaleoplayVersion
 		if err := WritePost(postData); err != nil {
 			fmt.Println(err)
@@ -168,6 +180,9 @@ func AugmentPost(postData PostData) {
 			}
 			if postData.Platform == "" {
 				postData.Platform = "Steam"
+			}
+			if cover, err := EnsureCover(postData.Game, steamId, igdbGame.CoverImageID); err == nil {
+				postData.Cover = cover
 			}
 			postData.Paleoplay = PaleoplayVersion
 			if err := WritePost(postData); err != nil {
@@ -200,6 +215,9 @@ func AugmentPost(postData PostData) {
 	postData.Tags = storeDetails.Tags
 	if postData.Platform == "" {
 		postData.Platform = "Steam"
+	}
+	if cover, err := EnsureCover(postData.Game, steamId, ""); err == nil {
+		postData.Cover = cover
 	}
 	postData.Paleoplay = PaleoplayVersion
 	if err := WritePost(postData); err != nil {

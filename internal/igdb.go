@@ -19,7 +19,7 @@ const (
 	igdbAndroidPlatformID   = 34
 	igdbPCPlatformID        = 6
 	igdbSteamExternalSource = 1
-	igdbFields              = "fields name,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,version_parent,parent_game;"
+	igdbFields              = "fields name,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,cover.image_id,version_parent,parent_game;"
 )
 
 var (
@@ -64,6 +64,10 @@ type igdbNamed struct {
 	Name string `json:"name"`
 }
 
+type igdbCover struct {
+	ImageID string `json:"image_id"`
+}
+
 type igdbInvolvedCompany struct {
 	Developer bool      `json:"developer"`
 	Publisher bool      `json:"publisher"`
@@ -81,6 +85,7 @@ type igdbGameResponse struct {
 	Franchise          *igdbNamed            `json:"franchise"`
 	Franchises         []igdbNamed           `json:"franchises"`
 	InvolvedCompanies  []igdbInvolvedCompany `json:"involved_companies"`
+	Cover              *igdbCover            `json:"cover"`
 	VersionParent      int                   `json:"version_parent"`
 	ParentGame         int                   `json:"parent_game"`
 }
@@ -91,13 +96,14 @@ type igdbExternalGameResponse struct {
 
 // IGDBGame holds the normalized metadata fetched from IGDB.
 type IGDBGame struct {
-	ID         int
-	Name       string
-	Genres     []string
-	Developers []string
-	Publishers []string
-	Franchise  string
-	Tags       []string
+	ID           int
+	Name         string
+	Genres       []string
+	Developers   []string
+	Publishers   []string
+	Franchise    string
+	Tags         []string
+	CoverImageID string
 }
 
 func ensureIGDBToken() (string, error) {
@@ -329,14 +335,20 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 		franchise = r.Franchises[0].Name
 	}
 
+	coverImageID := ""
+	if r.Cover != nil {
+		coverImageID = r.Cover.ImageID
+	}
+
 	return IGDBGame{
-		ID:         r.ID,
-		Name:       r.Name,
-		Genres:     genres,
-		Developers: developers,
-		Publishers: publishers,
-		Franchise:  franchise,
-		Tags:       tags,
+		ID:           r.ID,
+		Name:         r.Name,
+		Genres:       genres,
+		Developers:   developers,
+		Publishers:   publishers,
+		Franchise:    franchise,
+		Tags:         tags,
+		CoverImageID: coverImageID,
 	}
 }
 
@@ -345,7 +357,8 @@ func needsIGDBFallback(g IGDBGame) bool {
 		len(g.Developers) == 0 ||
 		len(g.Publishers) == 0 ||
 		g.Franchise == "" ||
-		len(g.Tags) == 0
+		len(g.Tags) == 0 ||
+		g.CoverImageID == ""
 }
 
 func mergeIGDBFallback(base, fallback IGDBGame) IGDBGame {
@@ -363,6 +376,9 @@ func mergeIGDBFallback(base, fallback IGDBGame) IGDBGame {
 	}
 	if len(base.Tags) == 0 {
 		base.Tags = fallback.Tags
+	}
+	if base.CoverImageID == "" {
+		base.CoverImageID = fallback.CoverImageID
 	}
 	return base
 }
@@ -437,16 +453,17 @@ func BuildAndroidPost(group *ImageGrouping) (PostData, error) {
 	}
 
 	return PostData{
-		Date:       group.Date,
-		Images:     imagePaths,
-		Game:       game.Name,
-		Genres:     game.Genres,
-		Developers: game.Developers,
-		Publishers: game.Publishers,
-		Franchise:  game.Franchise,
-		Tags:       game.Tags,
-		IgdbId:     strconv.Itoa(game.ID),
-		Platform:   "Android",
-		Paleoplay:  PaleoplayVersion,
+		Date:         group.Date,
+		Images:       imagePaths,
+		Game:         game.Name,
+		Genres:       game.Genres,
+		Developers:   game.Developers,
+		Publishers:   game.Publishers,
+		Franchise:    game.Franchise,
+		Tags:         game.Tags,
+		IgdbId:       strconv.Itoa(game.ID),
+		Platform:     "Android",
+		CoverImageID: game.CoverImageID,
+		Paleoplay:    PaleoplayVersion,
 	}, nil
 }
