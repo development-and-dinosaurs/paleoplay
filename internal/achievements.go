@@ -20,6 +20,7 @@ type UnlockedAchievement struct {
 	Description string  `json:"description,omitempty"`
 	UnlockTime  int64   `json:"unlockTime"`
 	Rarity      float64 `json:"rarity,omitempty"`
+	Icon        string  `json:"icon,omitempty"`
 }
 
 // GameAchievements holds the achievement summary and unlocked history for one
@@ -54,6 +55,33 @@ type globalAchievementPercentagesResponse struct {
 			Percent float64 `json:"percent"`
 		} `json:"achievements"`
 	} `json:"achievementpercentages"`
+}
+
+type schemaForGameResponse struct {
+	Game struct {
+		AvailableGameStats struct {
+			Achievements []struct {
+				Name string `json:"name"`
+				Icon string `json:"icon"`
+			} `json:"achievements"`
+		} `json:"availableGameStats"`
+	} `json:"game"`
+}
+
+// FetchAchievementIcons returns a map of achievement API name to its Steam CDN icon URL.
+func FetchAchievementIcons(appID string) (map[string]string, error) {
+	var resp schemaForGameResponse
+	params := url.Values{"appid": {appID}}
+	if err := callSteamApi("ISteamUserStats/GetSchemaForGame/v2/", params, &resp); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(resp.Game.AvailableGameStats.Achievements))
+	for _, a := range resp.Game.AvailableGameStats.Achievements {
+		if a.Name != "" && a.Icon != "" {
+			out[a.Name] = a.Icon
+		}
+	}
+	return out, nil
 }
 
 // FetchGlobalAchievementRarities returns a map of achievement API name to
@@ -131,6 +159,13 @@ func FetchGameAchievements(steamID64, appID, gameName string, playtimeMinutes in
 			for i := range unlocked {
 				if r, ok := rarities[unlocked[i].ID]; ok {
 					unlocked[i].Rarity = r
+				}
+			}
+		}
+		if icons, err := FetchAchievementIcons(appID); err == nil {
+			for i := range unlocked {
+				if icon, ok := icons[unlocked[i].ID]; ok {
+					unlocked[i].Icon = icon
 				}
 			}
 		}
