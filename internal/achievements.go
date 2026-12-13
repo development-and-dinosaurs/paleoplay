@@ -216,7 +216,8 @@ func SyncAchievements(outputPath, steamID64 string, games []OwnedGame, refresh b
 	}
 	// Also include Steam games logged in data/games/*.json that GetOwnedGames
 	// omitted (e.g. Steam Family Shared titles, unvetted/delisted free games,
-	// or games removed from the account after playing).
+	// or games removed from the account after playing), while skipping hidden games.
+	hiddenAppIDs := make(map[int]bool)
 	gamesDir := filepath.Join(filepath.Dir(outputPath), "games")
 	if loggedGames, loadErr := LoadAllGames(gamesDir); loadErr == nil {
 		for _, g := range loggedGames {
@@ -224,7 +225,14 @@ func SyncAchievements(outputPath, steamID64 string, games []OwnedGame, refresh b
 				continue
 			}
 			appID, convErr := strconv.Atoi(g.IDs.Steam)
-			if convErr != nil || appID <= 0 || seen[appID] {
+			if convErr != nil || appID <= 0 {
+				continue
+			}
+			if g.Hidden {
+				hiddenAppIDs[appID] = true
+				continue
+			}
+			if seen[appID] {
 				continue
 			}
 			played = append(played, OwnedGame{
@@ -240,6 +248,10 @@ func SyncAchievements(outputPath, steamID64 string, games []OwnedGame, refresh b
 	})
 
 	for _, g := range played {
+		if hiddenAppIDs[g.AppID] {
+			skipped++
+			continue
+		}
 		id := strconv.Itoa(g.AppID)
 		if !refresh {
 			if prev, ok := store[id]; ok && prev.LastPlaytimeMinutes == g.PlaytimeForever {
