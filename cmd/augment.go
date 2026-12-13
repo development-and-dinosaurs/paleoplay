@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
 
 	"github.com/development-and-dinosaurs/paleoplay/internal"
 	"github.com/spf13/cobra"
@@ -55,20 +54,19 @@ Paleoplay.`,
 			if p.Paleoplay >= internal.PaleoplayVersion {
 				continue
 			}
-			if p.SteamId == "" && (p.IgdbId != "" || strings.EqualFold(p.Platform, "Android")) {
-				if p.IgdbId != "" && internal.IGDBConfigured() {
+			if p.SteamId == "" && p.IgdbId == "" {
+				fmt.Printf("Skipping %s: no steamId or igdbId\n", post.Name())
+				continue
+			}
+			if p.SteamId == "" && p.IgdbId != "" {
+				if internal.IGDBConfigured() {
 					fmt.Println("Augmenting post " + p.FileName())
 					internal.AugmentPost(p)
 				}
 				continue
 			}
-			if p.SteamId == "" {
-				p.SteamId = internal.GetSteamId(p.Game)
-			}
-			if p.SteamId != "" {
-				fmt.Println("Augmenting post " + p.FileName())
-				internal.AugmentPost(p)
-			}
+			fmt.Println("Augmenting post " + p.FileName())
+			internal.AugmentPost(p)
 		}
 	},
 }

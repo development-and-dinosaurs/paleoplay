@@ -242,6 +242,45 @@ func TestIGDBVersionParentFallback(t *testing.T) {
 	}
 }
 
+func TestIGDBMissesAreCached(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(twitchTokenResponse{AccessToken: "test-token"})
+	}))
+	defer tokenSrv.Close()
+
+	extHits := 0
+	extSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		extHits++
+		json.NewEncoder(w).Encode([]igdbExternalGameResponse{})
+	}))
+	defer extSrv.Close()
+
+	gamesHits := 0
+	gamesSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gamesHits++
+		json.NewEncoder(w).Encode([]igdbGameResponse{})
+	}))
+	defer gamesSrv.Close()
+
+	origTokenURL, origGamesURL, origExtURL := twitchTokenURL, igdbGamesURL, igdbExternalGamesURL
+	twitchTokenURL, igdbGamesURL, igdbExternalGamesURL = tokenSrv.URL, gamesSrv.URL, extSrv.URL
+	InitIGDB("cid", "csecret")
+	t.Cleanup(func() {
+		twitchTokenURL, igdbGamesURL, igdbExternalGamesURL = origTokenURL, origGamesURL, origExtURL
+		InitIGDB("", "")
+	})
+
+	for i := 0; i < 3; i++ {
+		_, err := GetIGDBGameBySteamID("123456", "Missing Game")
+		if !errors.Is(err, ErrIGDBNotFound) {
+			t.Fatalf("call %d: err = %v, want ErrIGDBNotFound", i, err)
+		}
+	}
+	if extHits != 1 || gamesHits != 1 {
+		t.Fatalf("expected 1 ext hit and 1 games hit, got ext=%d games=%d", extHits, gamesHits)
+	}
+}
+
 func TestTinifyFile(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
