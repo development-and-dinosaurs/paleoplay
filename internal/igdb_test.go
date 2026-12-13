@@ -171,6 +171,77 @@ func TestGetIGDBGameBySteamID(t *testing.T) {
 	}
 }
 
+func TestIGDBVersionParentFallback(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(twitchTokenResponse{AccessToken: "test-token"})
+	}))
+	defer tokenSrv.Close()
+
+	extSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode([]igdbExternalGameResponse{{Game: 392808}})
+	}))
+	defer extSrv.Close()
+
+	gamesSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := string(body)
+		switch {
+		case strings.Contains(q, "where id = (392808)"):
+			json.NewEncoder(w).Encode([]igdbGameResponse{{
+				ID:            392808,
+				Name:          "Final Fantasy VII (Steam Port)",
+				Platforms:     []int{6},
+				Genres:        []igdbNamed{{Name: "Role-playing (RPG)"}},
+				VersionParent: 427,
+			}})
+		case strings.Contains(q, "where id = 427"):
+			json.NewEncoder(w).Encode([]igdbGameResponse{{
+				ID:                 427,
+				Name:               "Final Fantasy VII",
+				Genres:             []igdbNamed{{Name: "Adventure"}},
+				Themes:             []igdbNamed{{Name: "Fantasy"}, {Name: "Science fiction"}},
+				GameModes:          []igdbNamed{{Name: "Single player"}},
+				PlayerPerspectives: []igdbNamed{{Name: "Bird view / Isometric"}},
+				Franchise:          &igdbNamed{Name: "Final Fantasy"},
+				InvolvedCompanies: []igdbInvolvedCompany{
+					{Developer: true, Publisher: true, Company: igdbNamed{Name: "Square"}},
+				},
+			}})
+		default:
+			json.NewEncoder(w).Encode([]igdbGameResponse{})
+		}
+	}))
+	defer gamesSrv.Close()
+
+	origTokenURL, origGamesURL, origExtURL := twitchTokenURL, igdbGamesURL, igdbExternalGamesURL
+	twitchTokenURL, igdbGamesURL, igdbExternalGamesURL = tokenSrv.URL, gamesSrv.URL, extSrv.URL
+	InitIGDB("cid", "csecret")
+	t.Cleanup(func() {
+		twitchTokenURL, igdbGamesURL, igdbExternalGamesURL = origTokenURL, origGamesURL, origExtURL
+		InitIGDB("", "")
+	})
+
+	game, err := GetIGDBGameBySteamID("39140", "FINAL FANTASY VII")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if game.ID != 392808 || game.Name != "Final Fantasy VII (Steam Port)" {
+		t.Fatalf("should preserve port ID and name, got %+v", game)
+	}
+	if len(game.Genres) != 1 || game.Genres[0] != "Role-playing (RPG)" {
+		t.Fatalf("should preserve port genres, got %v", game.Genres)
+	}
+	if game.Franchise != "Final Fantasy" {
+		t.Fatalf("franchise = %q, want Final Fantasy", game.Franchise)
+	}
+	if len(game.Developers) != 1 || game.Developers[0] != "Square" {
+		t.Fatalf("developers = %v, want [Square]", game.Developers)
+	}
+	if len(game.Tags) != 4 || game.Tags[0] != "Fantasy" || game.Tags[3] != "Bird view / Isometric" {
+		t.Fatalf("tags = %v, want 4 inherited tags", game.Tags)
+	}
+}
+
 func TestTinifyFile(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

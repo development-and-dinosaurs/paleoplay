@@ -19,7 +19,7 @@ const (
 	igdbAndroidPlatformID   = 34
 	igdbPCPlatformID        = 6
 	igdbSteamExternalSource = 1
-	igdbFields              = "fields name,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name;"
+	igdbFields              = "fields name,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,version_parent,parent_game;"
 )
 
 var (
@@ -79,6 +79,8 @@ type igdbGameResponse struct {
 	Franchise          *igdbNamed            `json:"franchise"`
 	Franchises         []igdbNamed           `json:"franchises"`
 	InvolvedCompanies  []igdbInvolvedCompany `json:"involved_companies"`
+	VersionParent      int                   `json:"version_parent"`
+	ParentGame         int                   `json:"parent_game"`
 }
 
 type igdbExternalGameResponse struct {
@@ -201,7 +203,7 @@ func GetIGDBGame(query string) (IGDBGame, error) {
 	}
 
 	chosen := pickBestPlatformMatch(results, searchName, igdbAndroidPlatformID)
-	game := normalizeIGDBGame(chosen)
+	game := enrichFromIGDBParent(chosen, normalizeIGDBGame(chosen))
 	igdbCache[query] = game
 	return game, nil
 }
@@ -249,7 +251,7 @@ func GetIGDBGameBySteamID(steamID, fallbackName string) (IGDBGame, error) {
 	}
 
 	chosen := pickBestPlatformMatch(results, fallbackName, igdbPCPlatformID)
-	game := normalizeIGDBGame(chosen)
+	game := enrichFromIGDBParent(chosen, normalizeIGDBGame(chosen))
 	igdbCache[cacheKey] = game
 	return game, nil
 }
@@ -324,6 +326,66 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 		Franchise:  franchise,
 		Tags:       tags,
 	}
+}
+
+func needsIGDBFallback(g IGDBGame) bool {
+	return len(g.Genres) == 0 ||
+		len(g.Developers) == 0 ||
+		len(g.Publishers) == 0 ||
+		g.Franchise == "" ||
+		len(g.Tags) == 0
+}
+
+func mergeIGDBFallback(base, fallback IGDBGame) IGDBGame {
+	if len(base.Genres) == 0 {
+		base.Genres = fallback.Genres
+	}
+	if len(base.Developers) == 0 {
+		base.Developers = fallback.Developers
+	}
+	if len(base.Publishers) == 0 {
+		base.Publishers = fallback.Publishers
+	}
+	if base.Franchise == "" {
+		base.Franchise = fallback.Franchise
+	}
+	if len(base.Tags) == 0 {
+		base.Tags = fallback.Tags
+	}
+	return base
+}
+
+// enrichFromIGDBParent fills any missing metadata on a port/remaster/edition
+// record from its version_parent (first) or parent_game before callers fall
+// back to Steam.
+func enrichFromIGDBParent(chosen igdbGameResponse, game IGDBGame) IGDBGame {
+	if !needsIGDBFallback(game) {
+		return game
+	}
+	seen := []int{0, chosen.ID}
+	for _, parentID := range []int{chosen.VersionParent, chosen.ParentGame} {
+		if slices.Contains(seen, parentID) {
+			continue
+		}
+		seen = append(seen, parentID)
+
+		cacheKey := fmt.Sprintf("igdb:%d", parentID)
+		parentGame, ok := igdbCache[cacheKey]
+		if !ok {
+			var results []igdbGameResponse
+			q := fmt.Sprintf("%s where id = %d; limit 1;", igdbFields, parentID)
+			if err := queryIGDB(igdbGamesURL, q, &results); err != nil || len(results) == 0 {
+				continue
+			}
+			parentGame = normalizeIGDBGame(results[0])
+			igdbCache[cacheKey] = parentGame
+		}
+		game = mergeIGDBFallback(game, parentGame)
+		if !needsIGDBFallback(game) {
+			break
+		}
+	}
+	return game
 }
 
 func looksLikePackageID(s string) bool {
