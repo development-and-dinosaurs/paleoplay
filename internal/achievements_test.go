@@ -229,6 +229,16 @@ func TestSyncAchievementsIncludesLoggedSteamGamesNotInOwned(t *testing.T) {
 	if cats.Total != 1 || cats.UnlockedCount != 1 || cats.Name != "100 Istanbul Cats" {
 		t.Fatalf("unexpected 100 Istanbul Cats achievements: %+v", cats)
 	}
+
+	// A second incremental sync must still re-fetch fallback games (PlaytimeForever == 0)
+	// because Steam didn't report playtime for them, so 0 == 0 cannot prove nothing changed.
+	fetched2, skipped2, failed2, err := SyncAchievements(outPath, "76561198019050222", nil, false)
+	if err != nil {
+		t.Fatalf("second SyncAchievements error: %v", err)
+	}
+	if fetched2 != 1 || skipped2 != 0 || failed2 != 0 {
+		t.Fatalf("second sync = (%d, %d, %d), want (1, 0, 0)", fetched2, skipped2, failed2)
+	}
 }
 
 func TestNormalizeIGDBReleaseYearAndParentFallback(t *testing.T) {
