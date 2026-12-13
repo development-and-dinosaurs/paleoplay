@@ -387,6 +387,7 @@ func BuildAndroidTakeoutOutputs(
 				Developers:   igdbGame.Developers,
 				Publishers:   igdbGame.Publishers,
 				Franchise:    igdbGame.Franchise,
+				Franchises:   igdbGame.Franchises,
 				Tags:         igdbGame.Tags,
 				IgdbId:       igdbID,
 				IgdbSlug:     igdbGame.Slug,
@@ -541,7 +542,9 @@ func MergeAndroidTakeoutIntoGames(dir string, ptStore AndroidPlaytimeStore, achS
 				if len(ig.Publishers) > 0 {
 					g.Publishers = ig.Publishers
 				}
-				if ig.Franchise != "" {
+				if len(ig.Franchises) > 0 {
+					g.Franchises = ig.Franchises
+				} else if ig.Franchise != "" {
 					g.Franchises = []string{ig.Franchise}
 				}
 				if len(ig.Tags) > 0 {

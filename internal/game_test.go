@@ -79,3 +79,21 @@ func TestUpsertPostToGameFilePreservesManualFieldsAndMergesSessions(t *testing.T
 		t.Fatalf("unexpected playtime: %+v", got.Playtime)
 	}
 }
+
+func TestCleanGameNameSlugAndMultiFranchise(t *testing.T) {
+	if got := CleanGameName("Assassin's Creed® III Remastered™"); got != "Assassin's Creed III Remastered" {
+		t.Fatalf("CleanGameName = %q", got)
+	}
+	if got := GameSlug("Assassin's Creed® III Remastered™"); got != "assassins-creed-iii-remastered" {
+		t.Fatalf("GameSlug = %q", got)
+	}
+	ig := normalizeIGDBGame(igdbGameResponse{
+		ID:         1,
+		Name:       "LEGO Jurassic World",
+		Franchise:  &igdbNamed{Name: "LEGO"},
+		Franchises: []igdbNamed{{Name: "LEGO"}, {Name: "Jurassic Park"}},
+	})
+	if len(ig.Franchises) != 2 || ig.Franchises[0] != "LEGO" || ig.Franchises[1] != "Jurassic Park" {
+		t.Fatalf("unexpected franchises: %v", ig.Franchises)
+	}
+}

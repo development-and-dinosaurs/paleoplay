@@ -144,7 +144,7 @@ func UpsertPostToGameFile(post PostData) error {
 	}
 
 	if post.Game != "" {
-		g.Name = post.Game
+		g.Name = CleanGameName(post.Game)
 	}
 	if post.SteamId != "" {
 		g.IDs.Steam = post.SteamId
@@ -171,7 +171,9 @@ func UpsertPostToGameFile(post PostData) error {
 	if len(post.Publishers) > 0 {
 		g.Publishers = post.Publishers
 	}
-	if post.Franchise != "" {
+	if len(post.Franchises) > 0 {
+		g.Franchises = post.Franchises
+	} else if post.Franchise != "" {
 		g.Franchises = []string{post.Franchise}
 	}
 	if len(post.Tags) > 0 {

@@ -2,6 +2,7 @@ package internal
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ type PostData struct {
 	Developers   []string `yaml:"developers"`
 	Publishers   []string `yaml:"publishers"`
 	Franchise    string   `yaml:"franchises"`
+	Franchises   []string `yaml:"-"`
 	Tags         []string `yaml:"tags"`
 	SteamId      string   `yaml:"steamId"`
 	IgdbId       string   `yaml:"igdbId"`
@@ -30,11 +32,25 @@ type PostData struct {
 	CoverImageID string   `yaml:"-"`
 }
 
-// GameSlug returns the filesystem-safe slug for a game title, matching the
-// game portion of post and image filenames.
+var (
+	nonSlugRe    = regexp.MustCompile(`[^a-z0-9]+`)
+	multiSpaceRe = regexp.MustCompile(`\s+`)
+	trademarkReplacer = strings.NewReplacer("™", "", "®", "", "©", "")
+)
+
+// CleanGameName strips trademark/copyright symbols (™, ®, ©) and collapses extra spaces.
+func CleanGameName(game string) string {
+	s := trademarkReplacer.Replace(game)
+	return strings.TrimSpace(multiSpaceRe.ReplaceAllString(s, " "))
+}
+
+// GameSlug returns a clean [a-z0-9-] slug for a game title, matching the
+// frontend slugify helper and avoiding trademark/punctuation characters in URLs.
 func GameSlug(game string) string {
-	s := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(game), " ", "-"))
-	return regex.ReplaceAllString(s, "")
+	s := trademarkReplacer.Replace(game)
+	s = strings.NewReplacer("'", "", "’", "").Replace(strings.ToLower(strings.TrimSpace(s)))
+	s = nonSlugRe.ReplaceAllString(s, "-")
+	return strings.Trim(s, "-")
 }
 
 func (p *PostData) FileName() string {
@@ -98,6 +114,7 @@ func BuildPost(group ImageGrouping) (PostData, error) {
 			postData.Developers = igdbGame.Developers
 			postData.Publishers = igdbGame.Publishers
 			postData.Franchise = igdbGame.Franchise
+			postData.Franchises = igdbGame.Franchises
 			postData.Tags = igdbGame.Tags
 			postData.ReleaseYear = igdbGame.ReleaseYear
 			postData.CoverImageID = igdbGame.CoverImageID
@@ -187,6 +204,7 @@ func AugmentPost(postData PostData) {
 			postData.Developers = igdbGame.Developers
 			postData.Publishers = igdbGame.Publishers
 			postData.Franchise = igdbGame.Franchise
+			postData.Franchises = igdbGame.Franchises
 			postData.Tags = igdbGame.Tags
 			if igdbGame.ReleaseYear > 0 {
 				postData.ReleaseYear = igdbGame.ReleaseYear
@@ -263,7 +281,9 @@ func AugmentGame(g GameFile) error {
 		g.Genres = firstNonEmptySlice(igdbGame.Genres, g.Genres)
 		g.Developers = firstNonEmptySlice(igdbGame.Developers, g.Developers)
 		g.Publishers = firstNonEmptySlice(igdbGame.Publishers, g.Publishers)
-		if igdbGame.Franchise != "" {
+		if len(igdbGame.Franchises) > 0 {
+			g.Franchises = igdbGame.Franchises
+		} else if igdbGame.Franchise != "" {
 			g.Franchises = []string{igdbGame.Franchise}
 		}
 		g.Tags = igdbGame.Tags
@@ -289,7 +309,9 @@ func AugmentGame(g GameFile) error {
 				g.Genres = igdbGame.Genres
 				g.Developers = igdbGame.Developers
 				g.Publishers = igdbGame.Publishers
-				if igdbGame.Franchise != "" {
+				if len(igdbGame.Franchises) > 0 {
+					g.Franchises = igdbGame.Franchises
+				} else if igdbGame.Franchise != "" {
 					g.Franchises = []string{igdbGame.Franchise}
 				}
 				g.Tags = igdbGame.Tags

@@ -106,6 +106,7 @@ type IGDBGame struct {
 	Developers   []string
 	Publishers   []string
 	Franchise    string
+	Franchises   []string
 	Tags         []string
 	CoverImageID string
 	ReleaseYear  int
@@ -333,13 +334,25 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 		}
 	}
 
-	franchise := ""
+	var franchises []string
 	if r.Franchise != nil && r.Franchise.Name != "" {
-		franchise = r.Franchise.Name
-	} else if len(r.Franchises) > 0 {
-		franchise = r.Franchises[0].Name
-	} else if len(r.Collections) > 0 {
-		franchise = r.Collections[0].Name
+		franchises = append(franchises, r.Franchise.Name)
+	}
+	for _, fr := range r.Franchises {
+		if fr.Name != "" && !slices.Contains(franchises, fr.Name) {
+			franchises = append(franchises, fr.Name)
+		}
+	}
+	if len(franchises) == 0 {
+		for _, col := range r.Collections {
+			if col.Name != "" && !slices.Contains(franchises, col.Name) {
+				franchises = append(franchises, col.Name)
+			}
+		}
+	}
+	franchise := ""
+	if len(franchises) > 0 {
+		franchise = franchises[0]
 	}
 
 	coverImageID := ""
@@ -359,6 +372,7 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 		Developers:   developers,
 		Publishers:   publishers,
 		Franchise:    franchise,
+		Franchises:   franchises,
 		Tags:         tags,
 		CoverImageID: coverImageID,
 		ReleaseYear:  releaseYear,
@@ -384,6 +398,9 @@ func mergeIGDBFallback(base, fallback IGDBGame) IGDBGame {
 	}
 	if len(base.Publishers) == 0 {
 		base.Publishers = fallback.Publishers
+	}
+	if len(base.Franchises) == 0 {
+		base.Franchises = fallback.Franchises
 	}
 	if base.Franchise == "" {
 		base.Franchise = fallback.Franchise
@@ -477,6 +494,7 @@ func BuildAndroidPost(group *ImageGrouping) (PostData, error) {
 		Developers:   game.Developers,
 		Publishers:   game.Publishers,
 		Franchise:    game.Franchise,
+		Franchises:   game.Franchises,
 		Tags:         game.Tags,
 		IgdbId:       strconv.Itoa(game.ID),
 		IgdbSlug:     game.Slug,
