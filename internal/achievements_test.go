@@ -178,12 +178,16 @@ func TestNormalizeIGDBReleaseYearAndParentFallback(t *testing.T) {
 		ID:               1,
 		Name:             "Original",
 		FirstReleaseDate: 854668800, // 1997-01-31 UTC
+		Collections:      []igdbNamed{{Name: "Broken Sword"}},
 	})
 	if parent.ReleaseYear != 1997 {
 		t.Fatalf("parent.ReleaseYear = %d, want 1997", parent.ReleaseYear)
 	}
+	if parent.Franchise != "Broken Sword" {
+		t.Fatalf("parent.Franchise = %q, want Broken Sword", parent.Franchise)
+	}
 	merged := mergeIGDBFallback(child, parent)
-	if merged.ReleaseYear != 1997 {
-		t.Fatalf("merged.ReleaseYear = %d, want 1997", merged.ReleaseYear)
+	if merged.ReleaseYear != 1997 || merged.Franchise != "Broken Sword" {
+		t.Fatalf("merged = %+v, want ReleaseYear=1997 Franchise=Broken Sword", merged)
 	}
 }
