@@ -1,0 +1,212 @@
+package internal
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/url"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// UnlockedAchievement is a single unlocked Steam achievement with its unlock
+// timestamp and global player unlock percentage.
+type UnlockedAchievement struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description string  `json:"description,omitempty"`
+	UnlockTime  int64   `json:"unlockTime"`
+	Rarity      float64 `json:"rarity,omitempty"`
+}
+
+// GameAchievements holds the achievement summary and unlocked history for one
+// Steam game in data/achievements.json.
+type GameAchievements struct {
+	Name                string                `json:"name"`
+	Total               int                   `json:"total"`
+	UnlockedCount       int                   `json:"unlockedCount"`
+	PerfectedAt         int64                 `json:"perfectedAt,omitempty"`
+	LastPlaytimeMinutes int                   `json:"lastPlaytimeMinutes"`
+	Unlocked            []UnlockedAchievement `json:"unlocked,omitempty"`
+}
+
+type detailedAchievementsResponse struct {
+	PlayerStats struct {
+		Success      bool   `json:"success"`
+		GameName     string `json:"gameName"`
+		Achievements []struct {
+			APIName     string `json:"apiname"`
+			Achieved    int    `json:"achieved"`
+			UnlockTime  int64  `json:"unlocktime"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		} `json:"achievements"`
+	} `json:"playerstats"`
+}
+
+type globalAchievementPercentagesResponse struct {
+	AchievementPercentages struct {
+		Achievements []struct {
+			Name    string  `json:"name"`
+			Percent float64 `json:"percent"`
+		} `json:"achievements"`
+	} `json:"achievementpercentages"`
+}
+
+// FetchGlobalAchievementRarities returns a map of achievement API name to
+// global unlock percentage (0-100, rounded to 1 decimal place).
+func FetchGlobalAchievementRarities(appID string) (map[string]float64, error) {
+	var resp globalAchievementPercentagesResponse
+	params := url.Values{"gameid": {appID}}
+	if err := callSteamApi("ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/", params, &resp); err != nil {
+		return nil, err
+	}
+	out := make(map[string]float64, len(resp.AchievementPercentages.Achievements))
+	for _, a := range resp.AchievementPercentages.Achievements {
+		out[a.Name] = math.Round(a.Percent*10) / 10
+	}
+	return out, nil
+}
+
+// FetchGameAchievements retrieves a user's unlocked achievements and global
+// rarity percentages for a single Steam app. Games without an achievement
+// schema return Total=0 without error so callers can cache the result.
+func FetchGameAchievements(steamID64, appID, gameName string, playtimeMinutes int) (GameAchievements, error) {
+	var resp detailedAchievementsResponse
+	params := url.Values{
+		"steamid": {steamID64},
+		"appid":   {appID},
+		"l":       {"english"},
+	}
+	if err := callSteamApi("ISteamUserStats/GetPlayerAchievements/v1/", params, &resp); err != nil {
+		// Steam returns 400 (or 403 for private/delisted schemas) when a game has no achievements.
+		if strings.Contains(err.Error(), "status 400") || strings.Contains(err.Error(), "status 403") {
+			return GameAchievements{
+				Name:                gameName,
+				Total:               0,
+				LastPlaytimeMinutes: playtimeMinutes,
+			}, nil
+		}
+		return GameAchievements{}, err
+	}
+	if !resp.PlayerStats.Success {
+		return GameAchievements{
+			Name:                gameName,
+			Total:               0,
+			LastPlaytimeMinutes: playtimeMinutes,
+		}, nil
+	}
+
+	name := gameName
+	if name == "" {
+		name = resp.PlayerStats.GameName
+	}
+	total := len(resp.PlayerStats.Achievements)
+	var unlocked []UnlockedAchievement
+	var latest int64
+	for _, a := range resp.PlayerStats.Achievements {
+		if a.Achieved != 1 {
+			continue
+		}
+		displayName := a.Name
+		if displayName == "" {
+			displayName = a.APIName
+		}
+		if a.UnlockTime > latest {
+			latest = a.UnlockTime
+		}
+		unlocked = append(unlocked, UnlockedAchievement{
+			ID:          a.APIName,
+			Name:        displayName,
+			Description: a.Description,
+			UnlockTime:  a.UnlockTime,
+		})
+	}
+
+	if len(unlocked) > 0 {
+		if rarities, err := FetchGlobalAchievementRarities(appID); err == nil {
+			for i := range unlocked {
+				if r, ok := rarities[unlocked[i].ID]; ok {
+					unlocked[i].Rarity = r
+				}
+			}
+		}
+		sort.Slice(unlocked, func(i, j int) bool {
+			if unlocked[i].UnlockTime != unlocked[j].UnlockTime {
+				return unlocked[i].UnlockTime < unlocked[j].UnlockTime
+			}
+			return unlocked[i].ID < unlocked[j].ID
+		})
+	}
+
+	var perfectedAt int64
+	if total > 0 && len(unlocked) == total {
+		perfectedAt = latest
+	}
+
+	return GameAchievements{
+		Name:                name,
+		Total:               total,
+		UnlockedCount:       len(unlocked),
+		PerfectedAt:         perfectedAt,
+		LastPlaytimeMinutes: playtimeMinutes,
+		Unlocked:            unlocked,
+	}, nil
+}
+
+// SyncAchievements incrementally syncs Steam achievements for all played games
+// into outputPath. Games whose playtime_forever has not changed since the last
+// sync are skipped unless refresh is true.
+func SyncAchievements(outputPath, steamID64 string, games []OwnedGame, refresh bool) (fetched int, skipped int, failed int, err error) {
+	store := make(map[string]GameAchievements)
+	if raw, readErr := os.ReadFile(outputPath); readErr == nil {
+		if unmarshalErr := json.Unmarshal(raw, &store); unmarshalErr != nil {
+			return 0, 0, 0, fmt.Errorf("could not parse existing %s: %w", outputPath, unmarshalErr)
+		}
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		return 0, 0, 0, fmt.Errorf("could not read %s: %w", outputPath, readErr)
+	}
+
+	var played []OwnedGame
+	for _, g := range games {
+		if g.PlaytimeForever > 0 {
+			played = append(played, g)
+		}
+	}
+	sort.Slice(played, func(i, j int) bool {
+		return played[i].AppID < played[j].AppID
+	})
+
+	for _, g := range played {
+		id := strconv.Itoa(g.AppID)
+		if !refresh {
+			if prev, ok := store[id]; ok && prev.LastPlaytimeMinutes == g.PlaytimeForever {
+				skipped++
+				continue
+			}
+		}
+
+		ga, fetchErr := FetchGameAchievements(steamID64, id, g.Name, g.PlaytimeForever)
+		if fetchErr != nil {
+			fmt.Printf("  Skipping achievements for %s (%s): %v\n", g.Name, id, fetchErr)
+			failed++
+			continue
+		}
+		store[id] = ga
+		fetched++
+		if fetched%50 == 0 {
+			fmt.Printf("  Synced achievements for %d games so far...\n", fetched)
+			if writeErr := writeJSONFile(outputPath, store); writeErr != nil {
+				return fetched, skipped, failed, writeErr
+			}
+		}
+	}
+
+	if err := writeJSONFile(outputPath, store); err != nil {
+		return fetched, skipped, failed, err
+	}
+	return fetched, skipped, failed, nil
+}

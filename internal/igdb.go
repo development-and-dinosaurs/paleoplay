@@ -19,7 +19,7 @@ const (
 	igdbAndroidPlatformID   = 34
 	igdbPCPlatformID        = 6
 	igdbSteamExternalSource = 1
-	igdbFields              = "fields name,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,cover.image_id,version_parent,parent_game;"
+	igdbFields              = "fields name,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,cover.image_id,first_release_date,version_parent,parent_game;"
 )
 
 var (
@@ -86,6 +86,7 @@ type igdbGameResponse struct {
 	Franchises         []igdbNamed           `json:"franchises"`
 	InvolvedCompanies  []igdbInvolvedCompany `json:"involved_companies"`
 	Cover              *igdbCover            `json:"cover"`
+	FirstReleaseDate   int64                 `json:"first_release_date"`
 	VersionParent      int                   `json:"version_parent"`
 	ParentGame         int                   `json:"parent_game"`
 }
@@ -104,6 +105,7 @@ type IGDBGame struct {
 	Franchise    string
 	Tags         []string
 	CoverImageID string
+	ReleaseYear  int
 }
 
 func ensureIGDBToken() (string, error) {
@@ -339,6 +341,10 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 	if r.Cover != nil {
 		coverImageID = r.Cover.ImageID
 	}
+	releaseYear := 0
+	if r.FirstReleaseDate > 0 {
+		releaseYear = time.Unix(r.FirstReleaseDate, 0).UTC().Year()
+	}
 
 	return IGDBGame{
 		ID:           r.ID,
@@ -349,6 +355,7 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 		Franchise:    franchise,
 		Tags:         tags,
 		CoverImageID: coverImageID,
+		ReleaseYear:  releaseYear,
 	}
 }
 
@@ -358,7 +365,8 @@ func needsIGDBFallback(g IGDBGame) bool {
 		len(g.Publishers) == 0 ||
 		g.Franchise == "" ||
 		len(g.Tags) == 0 ||
-		g.CoverImageID == ""
+		g.CoverImageID == "" ||
+		g.ReleaseYear == 0
 }
 
 func mergeIGDBFallback(base, fallback IGDBGame) IGDBGame {
@@ -379,6 +387,9 @@ func mergeIGDBFallback(base, fallback IGDBGame) IGDBGame {
 	}
 	if base.CoverImageID == "" {
 		base.CoverImageID = fallback.CoverImageID
+	}
+	if base.ReleaseYear == 0 {
+		base.ReleaseYear = fallback.ReleaseYear
 	}
 	return base
 }
@@ -463,6 +474,7 @@ func BuildAndroidPost(group *ImageGrouping) (PostData, error) {
 		Tags:         game.Tags,
 		IgdbId:       strconv.Itoa(game.ID),
 		Platform:     "Android",
+		ReleaseYear:  game.ReleaseYear,
 		CoverImageID: game.CoverImageID,
 		Paleoplay:    PaleoplayVersion,
 	}, nil

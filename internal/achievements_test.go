@@ -1,0 +1,181 @@
+package internal
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestSyncPlaytimeBaselineAndDailyDeltas(t *testing.T) {
+	tmp := t.TempDir()
+	snapshot := filepath.Join(tmp, "data", "playtime.json")
+	day := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+
+	// First run: establishes baseline, should NOT write a daily delta file.
+	initial := []OwnedGame{
+		{AppID: 105600, Name: "Terraria", PlaytimeForever: 1000, PlaytimeDeck: 200},
+		{AppID: 400, Name: "Portal", PlaytimeForever: 120, PlaytimeDeck: 0},
+	}
+	written, dGames, dMin, err := SyncPlaytime(snapshot, initial, day)
+	if err != nil {
+		t.Fatalf("first SyncPlaytime error: %v", err)
+	}
+	if written != 2 || dGames != 0 || dMin != 0 {
+		t.Fatalf("first run = (%d, %d, %d), want (2, 0, 0)", written, dGames, dMin)
+	}
+	yearPath := filepath.Join(tmp, "data", "playtime-2026.json")
+	if _, err := os.Stat(yearPath); !os.IsNotExist(err) {
+		t.Fatalf("expected no delta file on first baseline run")
+	}
+
+	// Second run: +45 min total (+30 on Deck) for Terraria, plus a brand-new game.
+	second := []OwnedGame{
+		{AppID: 105600, Name: "Terraria", PlaytimeForever: 1045, PlaytimeDeck: 230},
+		{AppID: 400, Name: "Portal", PlaytimeForever: 120, PlaytimeDeck: 0},
+		{AppID: 620, Name: "Portal 2", PlaytimeForever: 60, PlaytimeDeck: 60},
+	}
+	_, dGames, dMin, err = SyncPlaytime(snapshot, second, day)
+	if err != nil {
+		t.Fatalf("second SyncPlaytime error: %v", err)
+	}
+	if dGames != 2 || dMin != 105 {
+		t.Fatalf("second run deltas = (%d games, %d min), want (2, 105)", dGames, dMin)
+	}
+
+	// Third run on same day: +15 min more for Terraria should accumulate.
+	third := []OwnedGame{
+		{AppID: 105600, Name: "Terraria", PlaytimeForever: 1060, PlaytimeDeck: 230},
+		{AppID: 400, Name: "Portal", PlaytimeForever: 120, PlaytimeDeck: 0},
+		{AppID: 620, Name: "Portal 2", PlaytimeForever: 60, PlaytimeDeck: 60},
+	}
+	_, dGames, dMin, err = SyncPlaytime(snapshot, third, day)
+	if err != nil {
+		t.Fatalf("third SyncPlaytime error: %v", err)
+	}
+	if dGames != 1 || dMin != 15 {
+		t.Fatalf("third run deltas = (%d games, %d min), want (1, 15)", dGames, dMin)
+	}
+
+	raw, err := os.ReadFile(yearPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var yearLog map[string]map[string]PlaytimeDelta
+	if err := json.Unmarshal(raw, &yearLog); err != nil {
+		t.Fatal(err)
+	}
+	terraria := yearLog["2026-12-13"]["105600"]
+	if terraria.Minutes != 60 || terraria.DeckMinutes != 30 {
+		t.Fatalf("Terraria delta = %+v, want {Minutes:60 DeckMinutes:30}", terraria)
+	}
+	portal2 := yearLog["2026-12-13"]["620"]
+	if portal2.Minutes != 60 || portal2.DeckMinutes != 60 {
+		t.Fatalf("Portal 2 delta = %+v, want {Minutes:60 DeckMinutes:60}", portal2)
+	}
+}
+
+func TestSyncAchievementsIncrementalAndPerfected(t *testing.T) {
+	var playerCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "GetPlayerAchievements"):
+			playerCalls.Add(1)
+			switch r.URL.Query().Get("appid") {
+			case "400":
+				w.Write([]byte(`{"playerstats":{"success":true,"gameName":"Portal","achievements":[
+					{"apiname":"ACH_1","achieved":1,"unlocktime":1356998400,"name":"Lab Rat","description":"Escaped"},
+					{"apiname":"ACH_2","achieved":1,"unlocktime":1357084800,"name":"Cake","description":"Finished"}
+				]}}`))
+			case "999":
+				w.WriteHeader(http.StatusBadRequest)
+			default:
+				http.NotFound(w, r)
+			}
+		case strings.Contains(r.URL.Path, "GetGlobalAchievementPercentagesForApp"):
+			w.Write([]byte(`{"achievementpercentages":{"achievements":[
+				{"name":"ACH_1","percent":65.432},
+				{"name":"ACH_2","percent":12.34}
+			]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	origBase := steamApiBaseURL
+	steamApiBaseURL = srv.URL + "/"
+	defer func() { steamApiBaseURL = origBase }()
+
+	tmp := t.TempDir()
+	outPath := filepath.Join(tmp, "data", "achievements.json")
+	games := []OwnedGame{
+		{AppID: 400, Name: "Portal", PlaytimeForever: 300},
+		{AppID: 999, Name: "No Achievements Game", PlaytimeForever: 45},
+		{AppID: 500, Name: "Unplayed", PlaytimeForever: 0},
+	}
+
+	fetched, skipped, failed, err := SyncAchievements(outPath, "76561198019050222", games, false)
+	if err != nil {
+		t.Fatalf("SyncAchievements error: %v", err)
+	}
+	if fetched != 2 || skipped != 0 || failed != 0 {
+		t.Fatalf("first sync = (%d, %d, %d), want (2, 0, 0)", fetched, skipped, failed)
+	}
+
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var store map[string]GameAchievements
+	if err := json.Unmarshal(raw, &store); err != nil {
+		t.Fatal(err)
+	}
+	portal := store["400"]
+	if portal.Total != 2 || portal.UnlockedCount != 2 || portal.PerfectedAt != 1357084800 {
+		t.Fatalf("unexpected Portal achievements: %+v", portal)
+	}
+	if len(portal.Unlocked) != 2 || portal.Unlocked[0].Rarity != 65.4 || portal.Unlocked[1].Rarity != 12.3 {
+		t.Fatalf("unexpected Portal rarities: %+v", portal.Unlocked)
+	}
+	if store["999"].Total != 0 {
+		t.Fatalf("expected 0 total for achievement-less game, got %+v", store["999"])
+	}
+
+	// Second run with unchanged playtime should skip both games with 0 API calls.
+	callsBefore := playerCalls.Load()
+	fetched, skipped, failed, err = SyncAchievements(outPath, "76561198019050222", games, false)
+	if err != nil {
+		t.Fatalf("second SyncAchievements error: %v", err)
+	}
+	if fetched != 0 || skipped != 2 || failed != 0 {
+		t.Fatalf("second sync = (%d, %d, %d), want (0, 2, 0)", fetched, skipped, failed)
+	}
+	if playerCalls.Load() != callsBefore {
+		t.Fatalf("expected 0 API calls on unchanged incremental sync")
+	}
+}
+
+func TestNormalizeIGDBReleaseYearAndParentFallback(t *testing.T) {
+	child := normalizeIGDBGame(igdbGameResponse{
+		ID:   2,
+		Name: "Remaster",
+	})
+	parent := normalizeIGDBGame(igdbGameResponse{
+		ID:               1,
+		Name:             "Original",
+		FirstReleaseDate: 854668800, // 1997-01-31 UTC
+	})
+	if parent.ReleaseYear != 1997 {
+		t.Fatalf("parent.ReleaseYear = %d, want 1997", parent.ReleaseYear)
+	}
+	merged := mergeIGDBFallback(child, parent)
+	if merged.ReleaseYear != 1997 {
+		t.Fatalf("merged.ReleaseYear = %d, want 1997", merged.ReleaseYear)
+	}
+}
