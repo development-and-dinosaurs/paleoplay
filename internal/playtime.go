@@ -111,7 +111,23 @@ func SyncPlaytime(snapshotPath string, games []OwnedGame, date time.Time) (writt
 				continue
 			}
 			id := strconv.Itoa(g.AppID)
-			old := prev[id]
+			old, existed := prev[id]
+			if !existed {
+				// Avoid attributing lifetime playtime to today when a historical game
+				// appears in the snapshot for the first time (e.g. newly visible free
+				// or unvetted apps). Only record it as today's delta if it was actually
+				// played on or after the previous UTC day and within a single day (<=24h).
+				if g.PlaytimeForever > 1440 {
+					continue
+				}
+				if g.LastPlayed > 0 {
+					lastDay := time.Unix(g.LastPlayed, 0).UTC().Format("2006-01-02")
+					prevDay := date.UTC().AddDate(0, 0, -1).Format("2006-01-02")
+					if lastDay < prevDay {
+						continue
+					}
+				}
+			}
 			dMin := g.PlaytimeForever - old.Minutes
 			dDeck := g.PlaytimeDeck - old.DeckMinutes
 			if dMin < 0 {

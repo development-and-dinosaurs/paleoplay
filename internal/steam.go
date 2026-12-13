@@ -27,8 +27,12 @@ const (
 	// comfortably beyond that. Requests made while limited appear to extend it,
 	// which is why the whole pipeline pauses rather than each worker retrying on
 	// its own schedule.
-	rateLimitCooldown  = 2 * time.Minute
+	rateLimitCooldown = 2 * time.Minute
+)
+
+var (
 	minRequestInterval = 1500 * time.Millisecond
+	steamStoreBaseURL  = "https://store.steampowered.com"
 )
 
 var (
@@ -93,7 +97,7 @@ func getPaced(url string) (*http.Response, error) {
 var ErrUnknownApp = errors.New("no store entry")
 
 func GetGameApiDetails(appId string) (GameApiDetails, error) {
-	resp, err := getPaced("https://store.steampowered.com/api/appdetails?appids=" + appId + "&l=english")
+	resp, err := getPaced(steamStoreBaseURL + "/api/appdetails?appids=" + appId + "&l=english")
 	if err != nil {
 		return GameApiDetails{}, fmt.Errorf("could not get app API details for %s: %w", appId, err)
 	}
@@ -119,6 +123,7 @@ func GetGameApiDetails(appId string) (GameApiDetails, error) {
 	}
 	return GameApiDetails{
 		Name:       apiResponse[appId].Data.Name,
+		Type:       apiResponse[appId].Data.Type,
 		Genres:     genres,
 		Price:      apiResponse[appId].Data.PriceOverview.Initial,
 		Developers: apiResponse[appId].Data.Developers,
@@ -170,6 +175,7 @@ type ListedApp struct {
 
 type GameApiDetails struct {
 	Name       string
+	Type       string
 	Genres     []string
 	Price      int
 	Developers []string `json:"developers"`
@@ -187,6 +193,7 @@ type App struct {
 }
 
 type Data struct {
+	Type          string        `json:"type"`
 	Genres        []Genre       `json:"genres"`
 	Name          string        `json:"name"`
 	Developers    []string      `json:"developers"`

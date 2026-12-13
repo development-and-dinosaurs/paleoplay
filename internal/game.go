@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // GamesDir is the directory storing one JSON file per game (data/games/<slug>.json).
@@ -120,6 +121,20 @@ func recomputeGameDates(g *GameFile) {
 		}
 		if g.LastPlayed == "" || s.Date > g.LastPlayed {
 			g.LastPlayed = s.Date
+		}
+	}
+	if g.Achievements != nil {
+		for _, a := range g.Achievements.Unlocked {
+			if a.UnlockTime <= 0 {
+				continue
+			}
+			d := time.Unix(a.UnlockTime, 0).UTC().Format("2006-01-02")
+			if g.FirstPlayed == "" || d < g.FirstPlayed {
+				g.FirstPlayed = d
+			}
+			if g.LastPlayed == "" || d > g.LastPlayed {
+				g.LastPlayed = d
+			}
 		}
 	}
 }

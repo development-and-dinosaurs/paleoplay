@@ -34,11 +34,15 @@ func TestSyncPlaytimeBaselineAndDailyDeltas(t *testing.T) {
 		t.Fatalf("expected no delta file on first baseline run")
 	}
 
-	// Second run: +45 min total (+30 on Deck) for Terraria, plus a brand-new game.
+	// Second run: +45 min total (+30 on Deck) for Terraria, plus a brand-new game
+	// played today (Portal 2), plus two historical games appearing for the first time
+	// (old LastPlayed or >24h playtime) that must NOT be dumped onto today's delta.
 	second := []OwnedGame{
 		{AppID: 105600, Name: "Terraria", PlaytimeForever: 1045, PlaytimeDeck: 230},
 		{AppID: 400, Name: "Portal", PlaytimeForever: 120, PlaytimeDeck: 0},
-		{AppID: 620, Name: "Portal 2", PlaytimeForever: 60, PlaytimeDeck: 60},
+		{AppID: 620, Name: "Portal 2", PlaytimeForever: 60, PlaytimeDeck: 60, LastPlayed: day.Unix()},
+		{AppID: 2845250, Name: "100 Istanbul Cats", PlaytimeForever: 8, LastPlayed: time.Date(2025, 1, 15, 0, 0, 0, 0, time.UTC).Unix()},
+		{AppID: 4643500, Name: "Rex Summons a Meteor", PlaytimeForever: 4592, LastPlayed: day.Unix()},
 	}
 	_, dGames, dMin, err = SyncPlaytime(snapshot, second, day)
 	if err != nil {
