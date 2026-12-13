@@ -37,6 +37,7 @@ var (
 	igdbMu            sync.Mutex
 	igdbNextRequestAt time.Time
 	igdbCache         = make(map[string]IGDBGame)
+	igdbMissCache     = make(map[string]error)
 )
 
 // InitIGDB configures the Twitch/IGDB credentials for subsequent lookups.
@@ -45,6 +46,7 @@ func InitIGDB(clientID, clientSecret string) {
 	igdbClientSecret = clientSecret
 	igdbAccessToken = ""
 	igdbCache = make(map[string]IGDBGame)
+	igdbMissCache = make(map[string]error)
 }
 
 // IGDBConfigured reports whether Twitch/IGDB credentials have been configured.
@@ -177,6 +179,9 @@ func GetIGDBGame(query string) (IGDBGame, error) {
 	if cached, ok := igdbCache[query]; ok {
 		return cached, nil
 	}
+	if missErr, ok := igdbMissCache[query]; ok {
+		return IGDBGame{}, missErr
+	}
 
 	var apicalypse string
 	var searchName string
@@ -199,7 +204,9 @@ func GetIGDBGame(query string) (IGDBGame, error) {
 		return IGDBGame{}, fmt.Errorf("IGDB lookup for %q: %w", query, err)
 	}
 	if len(results) == 0 {
-		return IGDBGame{}, fmt.Errorf("%q: %w", query, ErrIGDBNotFound)
+		err := fmt.Errorf("%q: %w", query, ErrIGDBNotFound)
+		igdbMissCache[query] = err
+		return IGDBGame{}, err
 	}
 
 	chosen := pickBestPlatformMatch(results, searchName, igdbAndroidPlatformID)
@@ -214,6 +221,9 @@ func GetIGDBGameBySteamID(steamID, fallbackName string) (IGDBGame, error) {
 	cacheKey := "steam:" + steamID
 	if cached, ok := igdbCache[cacheKey]; ok {
 		return cached, nil
+	}
+	if missErr, ok := igdbMissCache[cacheKey]; ok {
+		return IGDBGame{}, missErr
 	}
 
 	var extResults []igdbExternalGameResponse
@@ -247,7 +257,9 @@ func GetIGDBGameBySteamID(steamID, fallbackName string) (IGDBGame, error) {
 	}
 
 	if len(results) == 0 {
-		return IGDBGame{}, fmt.Errorf("steamId %s (%q): %w", steamID, fallbackName, ErrIGDBNotFound)
+		err := fmt.Errorf("steamId %s (%q): %w", steamID, fallbackName, ErrIGDBNotFound)
+		igdbMissCache[cacheKey] = err
+		return IGDBGame{}, err
 	}
 
 	chosen := pickBestPlatformMatch(results, fallbackName, igdbPCPlatformID)
