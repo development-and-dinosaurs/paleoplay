@@ -42,6 +42,9 @@ platform: {{ printf "%q" .Platform }}
 {{- if .Cover }}
 cover: {{ printf "%q" .Cover }}
 {{- end }}
+{{- if .ReleaseYear }}
+releaseYear: {{ .ReleaseYear }}
+{{- end }}
 {{- if .Backfill }}
 backfill: true
 {{- end }}

@@ -2,11 +2,13 @@ package internal
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 )
 
 // OwnedGame is a single entry returned by Steam's IPlayerService/GetOwnedGames.
@@ -14,6 +16,7 @@ type OwnedGame struct {
 	AppID           int    `json:"appid"`
 	Name            string `json:"name"`
 	PlaytimeForever int    `json:"playtime_forever"`
+	PlaytimeDeck    int    `json:"playtime_deck_forever"`
 	LastPlayed      int64  `json:"rtime_last_played"`
 }
 
@@ -27,9 +30,17 @@ type ownedGamesResponse struct {
 // PlaytimeEntry is the normalized per-game playtime record written to
 // data/playtime.json for consumption by the frontend.
 type PlaytimeEntry struct {
-	Name       string `json:"name"`
-	Minutes    int    `json:"minutes"`
-	LastPlayed int64  `json:"lastPlayed,omitempty"`
+	Name        string `json:"name"`
+	Minutes     int    `json:"minutes"`
+	DeckMinutes int    `json:"deckMinutes,omitempty"`
+	LastPlayed  int64  `json:"lastPlayed,omitempty"`
+}
+
+// PlaytimeDelta records the minutes played for a single game on a single day
+// in data/playtime-YYYY.json.
+type PlaytimeDelta struct {
+	Minutes     int `json:"minutes"`
+	DeckMinutes int `json:"deckMinutes,omitempty"`
 }
 
 // GetOwnedGames fetches the full Steam library (including played free games)
@@ -62,23 +73,107 @@ func WritePlaytime(path string, games []OwnedGame) (int, error) {
 			continue
 		}
 		entries[strconv.Itoa(g.AppID)] = PlaytimeEntry{
-			Name:       g.Name,
-			Minutes:    g.PlaytimeForever,
-			LastPlayed: g.LastPlayed,
+			Name:        g.Name,
+			Minutes:     g.PlaytimeForever,
+			DeckMinutes: g.PlaytimeDeck,
+			LastPlayed:  g.LastPlayed,
 		}
 	}
-	data, err := json.MarshalIndent(entries, "", "  ")
+	if err := writeJSONFile(path, entries); err != nil {
+		return 0, err
+	}
+	return len(entries), nil
+}
+
+// SyncPlaytime diffs games against any existing snapshot at snapshotPath,
+// merges positive playtime deltas into <dir>/playtime-YYYY.json for date,
+// and updates snapshotPath with the new lifetime totals. On the first run
+// (when snapshotPath does not exist yet), no deltas are recorded so lifetime
+// history is not attributed to a single day.
+func SyncPlaytime(snapshotPath string, games []OwnedGame, date time.Time) (written int, deltaGames int, deltaMinutes int, err error) {
+	prev := make(map[string]PlaytimeEntry)
+	hadPrev := false
+	if raw, readErr := os.ReadFile(snapshotPath); readErr == nil {
+		if unmarshalErr := json.Unmarshal(raw, &prev); unmarshalErr != nil {
+			return 0, 0, 0, fmt.Errorf("could not parse existing %s: %w", snapshotPath, unmarshalErr)
+		}
+		hadPrev = true
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		return 0, 0, 0, fmt.Errorf("could not read %s: %w", snapshotPath, readErr)
+	}
+
+	if hadPrev {
+		dayDeltas := make(map[string]PlaytimeDelta)
+		for _, g := range games {
+			if g.PlaytimeForever <= 0 {
+				continue
+			}
+			id := strconv.Itoa(g.AppID)
+			old := prev[id]
+			dMin := g.PlaytimeForever - old.Minutes
+			dDeck := g.PlaytimeDeck - old.DeckMinutes
+			if dMin < 0 {
+				dMin = 0
+			}
+			if dDeck < 0 {
+				dDeck = 0
+			}
+			if dMin > 0 || dDeck > 0 {
+				dayDeltas[id] = PlaytimeDelta{
+					Minutes:     dMin,
+					DeckMinutes: dDeck,
+				}
+				deltaGames++
+				deltaMinutes += dMin
+			}
+		}
+
+		if len(dayDeltas) > 0 {
+			utc := date.UTC()
+			dayKey := utc.Format("2006-01-02")
+			yearPath := filepath.Join(filepath.Dir(snapshotPath), fmt.Sprintf("playtime-%d.json", utc.Year()))
+
+			yearLog := make(map[string]map[string]PlaytimeDelta)
+			if raw, readErr := os.ReadFile(yearPath); readErr == nil {
+				if unmarshalErr := json.Unmarshal(raw, &yearLog); unmarshalErr != nil {
+					return 0, 0, 0, fmt.Errorf("could not parse %s: %w", yearPath, unmarshalErr)
+				}
+			} else if !errors.Is(readErr, os.ErrNotExist) {
+				return 0, 0, 0, fmt.Errorf("could not read %s: %w", yearPath, readErr)
+			}
+
+			if yearLog[dayKey] == nil {
+				yearLog[dayKey] = make(map[string]PlaytimeDelta)
+			}
+			for id, d := range dayDeltas {
+				cur := yearLog[dayKey][id]
+				cur.Minutes += d.Minutes
+				cur.DeckMinutes += d.DeckMinutes
+				yearLog[dayKey][id] = cur
+			}
+			if err := writeJSONFile(yearPath, yearLog); err != nil {
+				return 0, 0, 0, err
+			}
+		}
+	}
+
+	written, err = WritePlaytime(snapshotPath, games)
+	return written, deltaGames, deltaMinutes, err
+}
+
+func writeJSONFile(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return 0, fmt.Errorf("could not marshal playtime JSON: %w", err)
+		return fmt.Errorf("could not marshal JSON for %s: %w", path, err)
 	}
 	data = append(data, '\n')
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0777); err != nil {
-			return 0, fmt.Errorf("could not create %s: %w", dir, err)
+			return fmt.Errorf("could not create %s: %w", dir, err)
 		}
 	}
 	if err := os.WriteFile(path, data, 0666); err != nil {
-		return 0, fmt.Errorf("could not write %s: %w", path, err)
+		return fmt.Errorf("could not write %s: %w", path, err)
 	}
-	return len(entries), nil
+	return nil
 }

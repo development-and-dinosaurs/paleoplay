@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-var PaleoplayVersion = 5
+var PaleoplayVersion = 6
 
 type PostData struct {
 	Date         string   `yaml:"dates"`
@@ -25,6 +25,7 @@ type PostData struct {
 	IgdbId       string   `yaml:"igdbId"`
 	Platform     string   `yaml:"platform"`
 	Cover        string   `yaml:"cover"`
+	ReleaseYear  int      `yaml:"releaseYear"`
 	Backfill     bool     `yaml:"backfill"`
 	Paleoplay    int      `yaml:"paleoplay"`
 	CoverImageID string   `yaml:"-"`
@@ -102,6 +103,7 @@ func BuildPost(group ImageGrouping) (PostData, error) {
 			postData.Publishers = firstNonEmptySlice(igdbGame.Publishers, apiDetails.Publishers)
 			postData.Franchise = igdbGame.Franchise
 			postData.Tags = igdbGame.Tags
+			postData.ReleaseYear = igdbGame.ReleaseYear
 			postData.CoverImageID = igdbGame.CoverImageID
 			return postData, nil
 		}
@@ -151,6 +153,9 @@ func AugmentPost(postData PostData) {
 		postData.Publishers = firstNonEmptySlice(igdbGame.Publishers, postData.Publishers)
 		postData.Franchise = igdbGame.Franchise
 		postData.Tags = igdbGame.Tags
+		if igdbGame.ReleaseYear > 0 {
+			postData.ReleaseYear = igdbGame.ReleaseYear
+		}
 		if cover, err := EnsureCover(postData.Game, "", igdbGame.CoverImageID); err == nil {
 			postData.Cover = cover
 		}
@@ -171,6 +176,9 @@ func AugmentPost(postData PostData) {
 			postData.Publishers = igdbGame.Publishers
 			postData.Franchise = igdbGame.Franchise
 			postData.Tags = igdbGame.Tags
+			if igdbGame.ReleaseYear > 0 {
+				postData.ReleaseYear = igdbGame.ReleaseYear
+			}
 			if len(postData.Genres) == 0 || len(postData.Developers) == 0 || len(postData.Publishers) == 0 {
 				if apiDetails, err := cachedSteamApiDetails(steamId); err == nil {
 					postData.Genres = firstNonEmptySlice(postData.Genres, apiDetails.Genres)
