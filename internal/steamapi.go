@@ -12,7 +12,10 @@ import (
 	"time"
 )
 
-var steamApiKey string
+var (
+	steamApiKey     string
+	steamApiBaseURL = "https://api.steampowered.com/"
+)
 
 func InitSteamApi(key string) {
 	steamApiKey = key
@@ -53,7 +56,7 @@ type vanityResponse struct {
 
 func callSteamApi(endpoint string, params url.Values, out any) error {
 	params.Set("key", steamApiKey)
-	resp, err := httpClient.Get("https://api.steampowered.com/" + endpoint + "?" + params.Encode())
+	resp, err := httpClient.Get(steamApiBaseURL + endpoint + "?" + params.Encode())
 	if err != nil {
 		return fmt.Errorf("could not call %s: %w", endpoint, err)
 	}

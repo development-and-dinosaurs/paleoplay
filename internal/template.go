@@ -39,6 +39,12 @@ igdbId: {{ .IgdbId }}
 {{- if .Platform }}
 platform: {{ printf "%q" .Platform }}
 {{- end }}
+{{- if .Cover }}
+cover: {{ printf "%q" .Cover }}
+{{- end }}
+{{- if .Backfill }}
+backfill: true
+{{- end }}
 paleoplay: {{ .Paleoplay }}
 ---
 `

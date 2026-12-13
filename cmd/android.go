@@ -141,6 +141,9 @@ func publishAndroidPost(group *internal.ImageGrouping) ([]string, error) {
 		}
 		fmt.Printf("  Wrote %s\n", destination)
 	}
+	if cover, err := internal.EnsureCover(postData.Game, "", postData.CoverImageID); err == nil {
+		postData.Cover = cover
+	}
 	if err := internal.WritePost(postData); err != nil {
 		return nil, err
 	}
