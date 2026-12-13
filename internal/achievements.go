@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -206,9 +207,32 @@ func SyncAchievements(outputPath, steamID64 string, games []OwnedGame, refresh b
 	}
 
 	var played []OwnedGame
+	seen := make(map[int]bool, len(games))
 	for _, g := range games {
 		if g.PlaytimeForever > 0 {
 			played = append(played, g)
+			seen[g.AppID] = true
+		}
+	}
+	// Also include Steam games logged in data/games/*.json that GetOwnedGames
+	// omitted (e.g. Steam Family Shared titles, unvetted/delisted free games,
+	// or games removed from the account after playing).
+	gamesDir := filepath.Join(filepath.Dir(outputPath), "games")
+	if loggedGames, loadErr := LoadAllGames(gamesDir); loadErr == nil {
+		for _, g := range loggedGames {
+			if g.IDs.Steam == "" {
+				continue
+			}
+			appID, convErr := strconv.Atoi(g.IDs.Steam)
+			if convErr != nil || appID <= 0 || seen[appID] {
+				continue
+			}
+			played = append(played, OwnedGame{
+				AppID:           appID,
+				Name:            g.Name,
+				PlaytimeForever: 0,
+			})
+			seen[appID] = true
 		}
 	}
 	sort.Slice(played, func(i, j int) bool {
