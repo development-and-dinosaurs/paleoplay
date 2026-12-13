@@ -7,17 +7,16 @@ import (
 
 	"github.com/development-and-dinosaurs/paleoplay/internal"
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 )
 
 var augmentCmd = &cobra.Command{
 	Use:   "augment",
-	Short: "Augment existing blog posts with additional details.",
-	Long: `Augment existing blog posts with additional details.
-	
-This will work through the list of blog posts and add any additional 
-details that are missing, such as those added in later versions of
-Paleoplay.`,
+	Short: "Augment existing game records in data/games/ with updated metadata and covers.",
+	Long: `Augment existing game records in data/games/ with updated metadata and covers.
+
+Refreshes IGDB/Steam metadata, release years, and locally cached cover art for
+each game whose paleoplay version is older than the current format (or pass
+--force to refresh every game).`,
 	Run: func(cmd *cobra.Command, args []string) {
 		steamApiKey := cmd.Flag("steam-api-key").Value.String()
 		if steamApiKey == "" {
@@ -31,10 +30,11 @@ Paleoplay.`,
 		if igdbClientSecret == "" {
 			igdbClientSecret = os.Getenv("IGDB_CLIENT_SECRET")
 		}
+		force, _ := cmd.Flags().GetBool("force")
 
-		posts, err := os.ReadDir("content/posts")
+		games, err := internal.LoadAllGames(internal.GamesDir)
 		if err != nil {
-			log.Fatalf("could not get posts: %v", err)
+			log.Fatalf("could not load games: %v", err)
 		}
 		if steamApiKey != "" {
 			internal.InitSteamApi(steamApiKey)
@@ -43,30 +43,19 @@ Paleoplay.`,
 			internal.InitIGDB(igdbClientID, igdbClientSecret)
 		}
 		internal.InitSteam([]string{})
-		for _, post := range posts {
-			p := internal.PostData{}
-			contents, err := os.ReadFile("content/posts/" + post.Name())
-			if err != nil {
-				fmt.Println(err)
+
+		for _, g := range games {
+			if !force && g.Paleoplay >= internal.PaleoplayVersion && g.Cover != "" {
 				continue
 			}
-			yaml.Unmarshal(contents, &p)
-			if p.Paleoplay >= internal.PaleoplayVersion {
+			if g.IDs.Steam == "" && g.IDs.IGDB == "" {
+				fmt.Printf("Skipping %s: no steam or igdb ID\n", g.Slug)
 				continue
 			}
-			if p.SteamId == "" && p.IgdbId == "" {
-				fmt.Printf("Skipping %s: no steamId or igdbId\n", post.Name())
-				continue
+			fmt.Printf("Augmenting %s\n", g.Slug)
+			if err := internal.AugmentGame(g); err != nil {
+				fmt.Printf("  Error augmenting %s: %v\n", g.Slug, err)
 			}
-			if p.SteamId == "" && p.IgdbId != "" {
-				if internal.IGDBConfigured() {
-					fmt.Println("Augmenting post " + p.FileName())
-					internal.AugmentPost(p)
-				}
-				continue
-			}
-			fmt.Println("Augmenting post " + p.FileName())
-			internal.AugmentPost(p)
 		}
 	},
 }
@@ -76,4 +65,5 @@ func init() {
 	augmentCmd.Flags().StringP("steam-api-key", "s", "", "Optional Steam Web API key (falls back to STEAM_API_KEY)")
 	augmentCmd.Flags().String("igdb-client-id", "", "Optional Twitch/IGDB Client ID (falls back to IGDB_CLIENT_ID)")
 	augmentCmd.Flags().String("igdb-client-secret", "", "Optional Twitch/IGDB Client Secret (falls back to IGDB_CLIENT_SECRET)")
+	augmentCmd.Flags().Bool("force", false, "Refresh metadata and covers for all games even if already at the latest version")
 }

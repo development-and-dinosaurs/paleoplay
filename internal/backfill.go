@@ -84,10 +84,17 @@ func ResolveBackfillDate(explicitDate string, lastPlayed int64, steamID64, appID
 	return "", ""
 }
 
-// ExistingSteamIDs scans postsDir (typically "content/posts") and returns the
-// set of Steam App IDs that already have at least one post.
+// ExistingSteamIDs scans data/games/ (and legacy postsDir if present) and
+// returns the set of Steam App IDs that already exist in the gamelog.
 func ExistingSteamIDs(postsDir string) (map[string]bool, error) {
 	existing := make(map[string]bool)
+	if games, err := LoadAllGames(GamesDir); err == nil {
+		for _, g := range games {
+			if g.IDs.Steam != "" {
+				existing[strings.TrimSpace(g.IDs.Steam)] = true
+			}
+		}
+	}
 	entries, err := os.ReadDir(postsDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

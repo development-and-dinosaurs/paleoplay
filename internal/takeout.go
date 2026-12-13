@@ -216,10 +216,17 @@ func readZipEntry(f *zip.File) ([]byte, error) {
 	return io.ReadAll(rc)
 }
 
-// ExistingGameSlugs scans postsDir and returns the set of GameSlug(game) values
-// already present in content/posts/.
+// ExistingGameSlugs scans data/games/ (and legacy postsDir if present) and
+// returns the set of game slugs already in the gamelog.
 func ExistingGameSlugs(postsDir string) (map[string]bool, error) {
 	existing := make(map[string]bool)
+	if games, err := LoadAllGames(GamesDir); err == nil {
+		for _, g := range games {
+			if g.Slug != "" {
+				existing[g.Slug] = true
+			}
+		}
+	}
 	entries, err := os.ReadDir(postsDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

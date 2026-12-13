@@ -208,5 +208,6 @@ func SyncAchievements(outputPath, steamID64 string, games []OwnedGame, refresh b
 	if err := writeJSONFile(outputPath, store); err != nil {
 		return fetched, skipped, failed, err
 	}
+	_, _ = MergeSteamAchievementsIntoGames(GamesDir, store)
 	return fetched, skipped, failed, nil
 }
