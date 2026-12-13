@@ -56,6 +56,8 @@ func GetOwnedGames(user string) ([]OwnedGame, string, error) {
 		"steamid":                   {steamID},
 		"include_appinfo":           {"1"},
 		"include_played_free_games": {"1"},
+		"include_free_sub":          {"1"},
+		"skip_unvetted_apps":        {"0"},
 		"format":                    {"json"},
 	}
 	if err := callSteamApi("IPlayerService/GetOwnedGames/v1/", params, &resp); err != nil {

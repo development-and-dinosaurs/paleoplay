@@ -169,6 +169,68 @@ func TestSyncAchievementsIncrementalAndPerfected(t *testing.T) {
 	}
 }
 
+func TestSyncAchievementsIncludesLoggedSteamGamesNotInOwned(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "GetPlayerAchievements"):
+			if r.URL.Query().Get("appid") == "2845250" {
+				w.Write([]byte(`{"playerstats":{"success":true,"gameName":"100 Istanbul Cats","achievements":[
+					{"apiname":"CAT_1","achieved":1,"unlocktime":1736899200,"name":"Cat 1","description":"Found cat 1"}
+				]}}`))
+				return
+			}
+			http.NotFound(w, r)
+		case strings.Contains(r.URL.Path, "GetGlobalAchievementPercentagesForApp"):
+			w.Write([]byte(`{"achievementpercentages":{"achievements":[{"name":"CAT_1","percent":95.0}]}}`))
+		case strings.Contains(r.URL.Path, "GetSchemaForGame"):
+			w.Write([]byte(`{"game":{"availableGameStats":{"achievements":[{"name":"CAT_1","icon":"https://cdn.example/cat1.jpg"}]}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	origBase := steamApiBaseURL
+	steamApiBaseURL = srv.URL + "/"
+	defer func() { steamApiBaseURL = origBase }()
+
+	tmp := t.TempDir()
+	gamesDir := filepath.Join(tmp, "data", "games")
+	if err := os.MkdirAll(gamesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gamesDir, "100-istanbul-cats.json"), []byte(`{
+		"slug": "100-istanbul-cats",
+		"name": "100 Istanbul Cats",
+		"ids": {"steam": "2845250"}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outPath := filepath.Join(tmp, "data", "achievements.json")
+	// GetOwnedGames returned nothing, but data/games/100-istanbul-cats.json has ids.steam.
+	fetched, skipped, failed, err := SyncAchievements(outPath, "76561198019050222", nil, false)
+	if err != nil {
+		t.Fatalf("SyncAchievements error: %v", err)
+	}
+	if fetched != 1 || skipped != 0 || failed != 0 {
+		t.Fatalf("sync = (%d, %d, %d), want (1, 0, 0)", fetched, skipped, failed)
+	}
+
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var store map[string]GameAchievements
+	if err := json.Unmarshal(raw, &store); err != nil {
+		t.Fatal(err)
+	}
+	cats := store["2845250"]
+	if cats.Total != 1 || cats.UnlockedCount != 1 || cats.Name != "100 Istanbul Cats" {
+		t.Fatalf("unexpected 100 Istanbul Cats achievements: %+v", cats)
+	}
+}
+
 func TestNormalizeIGDBReleaseYearAndParentFallback(t *testing.T) {
 	child := normalizeIGDBGame(igdbGameResponse{
 		ID:   2,
