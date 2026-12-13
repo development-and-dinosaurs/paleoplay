@@ -15,14 +15,20 @@ import (
 	"time"
 )
 
-const igdbAndroidPlatformID = 34
+const (
+	igdbAndroidPlatformID   = 34
+	igdbPCPlatformID        = 6
+	igdbSteamExternalSource = 1
+	igdbFields              = "fields name,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,version_parent,parent_game;"
+)
 
 var (
 	// ErrIGDBNotFound means IGDB returned no matching game for the query.
 	ErrIGDBNotFound = errors.New("game not found on IGDB")
 
-	twitchTokenURL = "https://id.twitch.tv/oauth2/token"
-	igdbGamesURL   = "https://api.igdb.com/v4/games"
+	twitchTokenURL       = "https://id.twitch.tv/oauth2/token"
+	igdbGamesURL         = "https://api.igdb.com/v4/games"
+	igdbExternalGamesURL = "https://api.igdb.com/v4/external_games"
 
 	igdbClientID     string
 	igdbClientSecret string
@@ -39,6 +45,11 @@ func InitIGDB(clientID, clientSecret string) {
 	igdbClientSecret = clientSecret
 	igdbAccessToken = ""
 	igdbCache = make(map[string]IGDBGame)
+}
+
+// IGDBConfigured reports whether Twitch/IGDB credentials have been configured.
+func IGDBConfigured() bool {
+	return igdbClientID != "" && igdbClientSecret != ""
 }
 
 type twitchTokenResponse struct {
@@ -58,14 +69,22 @@ type igdbInvolvedCompany struct {
 }
 
 type igdbGameResponse struct {
-	ID                int                   `json:"id"`
-	Name              string                `json:"name"`
-	Platforms         []int                 `json:"platforms"`
-	Genres            []igdbNamed           `json:"genres"`
-	Themes            []igdbNamed           `json:"themes"`
-	Franchise         *igdbNamed            `json:"franchise"`
-	Franchises        []igdbNamed           `json:"franchises"`
-	InvolvedCompanies []igdbInvolvedCompany `json:"involved_companies"`
+	ID                 int                   `json:"id"`
+	Name               string                `json:"name"`
+	Platforms          []int                 `json:"platforms"`
+	Genres             []igdbNamed           `json:"genres"`
+	Themes             []igdbNamed           `json:"themes"`
+	GameModes          []igdbNamed           `json:"game_modes"`
+	PlayerPerspectives []igdbNamed           `json:"player_perspectives"`
+	Franchise          *igdbNamed            `json:"franchise"`
+	Franchises         []igdbNamed           `json:"franchises"`
+	InvolvedCompanies  []igdbInvolvedCompany `json:"involved_companies"`
+	VersionParent      int                   `json:"version_parent"`
+	ParentGame         int                   `json:"parent_game"`
+}
+
+type igdbExternalGameResponse struct {
+	Game int `json:"game"`
 }
 
 // IGDBGame holds the normalized metadata fetched from IGDB.
@@ -122,6 +141,36 @@ func waitForIGDBTurn() {
 	}
 }
 
+func queryIGDB(endpoint, apicalypse string, out any) error {
+	token, err := ensureIGDBToken()
+	if err != nil {
+		return err
+	}
+
+	waitForIGDBTurn()
+	req, err := http.NewRequest("POST", endpoint, bytes.NewBufferString(apicalypse))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Client-ID", igdbClientID)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "text/plain")
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("could not query IGDB: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("IGDB returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("could not decode IGDB response: %w", err)
+	}
+	return nil
+}
+
 // GetIGDBGame looks up a game on IGDB by name, or by explicit ID when query
 // starts with "igdb:" (e.g. "igdb:12345").
 func GetIGDBGame(query string) (IGDBGame, error) {
@@ -129,12 +178,6 @@ func GetIGDBGame(query string) (IGDBGame, error) {
 		return cached, nil
 	}
 
-	token, err := ensureIGDBToken()
-	if err != nil {
-		return IGDBGame{}, err
-	}
-
-	const fields = "fields name,platforms,genres.name,themes.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name;"
 	var apicalypse string
 	var searchName string
 
@@ -144,59 +187,88 @@ func GetIGDBGame(query string) (IGDBGame, error) {
 		if err != nil {
 			return IGDBGame{}, fmt.Errorf("invalid IGDB override %q: %w", query, err)
 		}
-		apicalypse = fmt.Sprintf("%s where id = %d; limit 1;", fields, id)
+		apicalypse = fmt.Sprintf("%s where id = %d; limit 1;", igdbFields, id)
 	} else {
 		searchName = query
 		escaped := strings.ReplaceAll(query, `"`, `\"`)
-		apicalypse = fmt.Sprintf(`search "%s"; %s limit 10;`, escaped, fields)
-	}
-
-	waitForIGDBTurn()
-	req, err := http.NewRequest("POST", igdbGamesURL, bytes.NewBufferString(apicalypse))
-	if err != nil {
-		return IGDBGame{}, err
-	}
-	req.Header.Set("Client-ID", igdbClientID)
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "text/plain")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return IGDBGame{}, fmt.Errorf("could not query IGDB for %q: %w", query, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return IGDBGame{}, fmt.Errorf("IGDB returned status %d for %q: %s", resp.StatusCode, query, strings.TrimSpace(string(body)))
+		apicalypse = fmt.Sprintf(`search "%s"; %s limit 10;`, escaped, igdbFields)
 	}
 
 	var results []igdbGameResponse
-	if err := json.NewDecoder(resp.Body).Decode(&results); err != nil {
-		return IGDBGame{}, fmt.Errorf("could not decode IGDB response for %q: %w", query, err)
+	if err := queryIGDB(igdbGamesURL, apicalypse, &results); err != nil {
+		return IGDBGame{}, fmt.Errorf("IGDB lookup for %q: %w", query, err)
 	}
 	if len(results) == 0 {
 		return IGDBGame{}, fmt.Errorf("%q: %w", query, ErrIGDBNotFound)
 	}
 
-	chosen := pickBestAndroidMatch(results, searchName)
-	game := normalizeIGDBGame(chosen)
+	chosen := pickBestPlatformMatch(results, searchName, igdbAndroidPlatformID)
+	game := enrichFromIGDBParent(chosen, normalizeIGDBGame(chosen))
 	igdbCache[query] = game
 	return game, nil
 }
 
-// pickBestAndroidMatch prefers games that match the search name and list Android
-// (platform ID 34), falling back gracefully when IGDB omits the Android tag.
-func pickBestAndroidMatch(results []igdbGameResponse, searchName string) igdbGameResponse {
+// GetIGDBGameBySteamID looks up a game on IGDB using its exact Steam App ID via
+// the external_games endpoint, falling back to a title search when not linked.
+func GetIGDBGameBySteamID(steamID, fallbackName string) (IGDBGame, error) {
+	cacheKey := "steam:" + steamID
+	if cached, ok := igdbCache[cacheKey]; ok {
+		return cached, nil
+	}
+
+	var extResults []igdbExternalGameResponse
+	extQuery := fmt.Sprintf(`fields game; where external_game_source = %d & uid = "%s"; limit 5;`, igdbSteamExternalSource, steamID)
+	if err := queryIGDB(igdbExternalGamesURL, extQuery, &extResults); err != nil {
+		return IGDBGame{}, fmt.Errorf("IGDB external_games lookup for steamId %s: %w", steamID, err)
+	}
+
+	var gameIDs []string
+	for _, e := range extResults {
+		if e.Game > 0 {
+			idStr := strconv.Itoa(e.Game)
+			if !slices.Contains(gameIDs, idStr) {
+				gameIDs = append(gameIDs, idStr)
+			}
+		}
+	}
+
+	var results []igdbGameResponse
+	if len(gameIDs) > 0 {
+		q := fmt.Sprintf("%s where id = (%s); limit %d;", igdbFields, strings.Join(gameIDs, ","), len(gameIDs))
+		if err := queryIGDB(igdbGamesURL, q, &results); err != nil {
+			return IGDBGame{}, fmt.Errorf("IGDB lookup for steamId %s: %w", steamID, err)
+		}
+	} else if fallbackName != "" {
+		escaped := strings.ReplaceAll(fallbackName, `"`, `\"`)
+		q := fmt.Sprintf(`search "%s"; %s limit 10;`, escaped, igdbFields)
+		if err := queryIGDB(igdbGamesURL, q, &results); err != nil {
+			return IGDBGame{}, fmt.Errorf("IGDB fallback search for %q: %w", fallbackName, err)
+		}
+	}
+
+	if len(results) == 0 {
+		return IGDBGame{}, fmt.Errorf("steamId %s (%q): %w", steamID, fallbackName, ErrIGDBNotFound)
+	}
+
+	chosen := pickBestPlatformMatch(results, fallbackName, igdbPCPlatformID)
+	game := enrichFromIGDBParent(chosen, normalizeIGDBGame(chosen))
+	igdbCache[cacheKey] = game
+	return game, nil
+}
+
+// pickBestPlatformMatch prefers games that match the search name and list the
+// target platform ID, falling back gracefully when IGDB omits the platform.
+func pickBestPlatformMatch(results []igdbGameResponse, searchName string, platformID int) igdbGameResponse {
 	if searchName == "" || len(results) == 1 {
 		return results[0]
 	}
 	for _, r := range results {
-		if strings.EqualFold(r.Name, searchName) && slices.Contains(r.Platforms, igdbAndroidPlatformID) {
+		if strings.EqualFold(r.Name, searchName) && slices.Contains(r.Platforms, platformID) {
 			return r
 		}
 	}
 	for _, r := range results {
-		if slices.Contains(r.Platforms, igdbAndroidPlatformID) {
+		if slices.Contains(r.Platforms, platformID) {
 			return r
 		}
 	}
@@ -216,10 +288,12 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 		}
 	}
 
-	tags := make([]string, 0, len(r.Themes))
-	for _, t := range r.Themes {
-		if t.Name != "" {
-			tags = append(tags, t.Name)
+	tags := make([]string, 0, len(r.Themes)+len(r.GameModes)+len(r.PlayerPerspectives))
+	for _, list := range [][]igdbNamed{r.Themes, r.GameModes, r.PlayerPerspectives} {
+		for _, item := range list {
+			if item.Name != "" && !slices.Contains(tags, item.Name) {
+				tags = append(tags, item.Name)
+			}
 		}
 	}
 
@@ -252,6 +326,66 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 		Franchise:  franchise,
 		Tags:       tags,
 	}
+}
+
+func needsIGDBFallback(g IGDBGame) bool {
+	return len(g.Genres) == 0 ||
+		len(g.Developers) == 0 ||
+		len(g.Publishers) == 0 ||
+		g.Franchise == "" ||
+		len(g.Tags) == 0
+}
+
+func mergeIGDBFallback(base, fallback IGDBGame) IGDBGame {
+	if len(base.Genres) == 0 {
+		base.Genres = fallback.Genres
+	}
+	if len(base.Developers) == 0 {
+		base.Developers = fallback.Developers
+	}
+	if len(base.Publishers) == 0 {
+		base.Publishers = fallback.Publishers
+	}
+	if base.Franchise == "" {
+		base.Franchise = fallback.Franchise
+	}
+	if len(base.Tags) == 0 {
+		base.Tags = fallback.Tags
+	}
+	return base
+}
+
+// enrichFromIGDBParent fills any missing metadata on a port/remaster/edition
+// record from its version_parent (first) or parent_game before callers fall
+// back to Steam.
+func enrichFromIGDBParent(chosen igdbGameResponse, game IGDBGame) IGDBGame {
+	if !needsIGDBFallback(game) {
+		return game
+	}
+	seen := []int{0, chosen.ID}
+	for _, parentID := range []int{chosen.VersionParent, chosen.ParentGame} {
+		if slices.Contains(seen, parentID) {
+			continue
+		}
+		seen = append(seen, parentID)
+
+		cacheKey := fmt.Sprintf("igdb:%d", parentID)
+		parentGame, ok := igdbCache[cacheKey]
+		if !ok {
+			var results []igdbGameResponse
+			q := fmt.Sprintf("%s where id = %d; limit 1;", igdbFields, parentID)
+			if err := queryIGDB(igdbGamesURL, q, &results); err != nil || len(results) == 0 {
+				continue
+			}
+			parentGame = normalizeIGDBGame(results[0])
+			igdbCache[cacheKey] = parentGame
+		}
+		game = mergeIGDBFallback(game, parentGame)
+		if !needsIGDBFallback(game) {
+			break
+		}
+	}
+	return game
 }
 
 func looksLikePackageID(s string) bool {

@@ -15,7 +15,6 @@ images:
 {{- end }}
 games: |-
    {{ .Game }}
-price: {{ .Price }}
 genres:
 {{- range .Genres }}
   - {{ printf "%q" . }}
