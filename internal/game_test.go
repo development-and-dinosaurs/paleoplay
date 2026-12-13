@@ -36,6 +36,7 @@ func TestUpsertPostToGameFilePreservesManualFieldsAndMergesSessions(t *testing.T
 		Game:        "Terraria",
 		Platform:    "Android",
 		IgdbId:      "1879",
+		IgdbSlug:    "terraria",
 		Genres:      []string{"Adventure", "Indie"},
 		ReleaseYear: 2011,
 		Cover:       "images/covers/terraria.jpg",
@@ -53,7 +54,7 @@ func TestUpsertPostToGameFilePreservesManualFieldsAndMergesSessions(t *testing.T
 	if got.Status != "Beaten" || got.Rating != 5 || got.Notes != "All-time classic" {
 		t.Fatalf("manual fields were not preserved: %+v", got)
 	}
-	if got.IDs.Steam != "105600" || got.IDs.IGDB != "1879" {
+	if got.IDs.Steam != "105600" || got.IDs.IGDB != "1879" || got.IDs.IGDBSlug != "terraria" {
 		t.Fatalf("unexpected IDs: %+v", got.IDs)
 	}
 	if len(got.Platforms) != 2 {

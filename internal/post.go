@@ -21,6 +21,7 @@ type PostData struct {
 	Tags         []string `yaml:"tags"`
 	SteamId      string   `yaml:"steamId"`
 	IgdbId       string   `yaml:"igdbId"`
+	IgdbSlug     string   `yaml:"igdbSlug,omitempty"`
 	Platform     string   `yaml:"platform"`
 	Cover        string   `yaml:"cover"`
 	ReleaseYear  int      `yaml:"releaseYear"`
@@ -92,6 +93,7 @@ func BuildPost(group ImageGrouping) (PostData, error) {
 				postData.Game = igdbGame.Name
 			}
 			postData.IgdbId = strconv.Itoa(igdbGame.ID)
+			postData.IgdbSlug = igdbGame.Slug
 			postData.Genres = igdbGame.Genres
 			postData.Developers = igdbGame.Developers
 			postData.Publishers = igdbGame.Publishers
@@ -180,6 +182,7 @@ func AugmentPost(postData PostData) {
 		igdbGame, err := GetIGDBGameBySteamID(steamId, postData.Game)
 		if err == nil {
 			postData.IgdbId = strconv.Itoa(igdbGame.ID)
+			postData.IgdbSlug = igdbGame.Slug
 			postData.Genres = igdbGame.Genres
 			postData.Developers = igdbGame.Developers
 			postData.Publishers = igdbGame.Publishers
@@ -254,6 +257,9 @@ func AugmentGame(g GameFile) error {
 		if err != nil {
 			return err
 		}
+		if igdbGame.Slug != "" {
+			g.IDs.IGDBSlug = igdbGame.Slug
+		}
 		g.Genres = firstNonEmptySlice(igdbGame.Genres, g.Genres)
 		g.Developers = firstNonEmptySlice(igdbGame.Developers, g.Developers)
 		g.Publishers = firstNonEmptySlice(igdbGame.Publishers, g.Publishers)
@@ -277,6 +283,9 @@ func AugmentGame(g GameFile) error {
 			igdbGame, err := GetIGDBGameBySteamID(steamId, g.Name)
 			if err == nil {
 				g.IDs.IGDB = strconv.Itoa(igdbGame.ID)
+				if igdbGame.Slug != "" {
+					g.IDs.IGDBSlug = igdbGame.Slug
+				}
 				g.Genres = igdbGame.Genres
 				g.Developers = igdbGame.Developers
 				g.Publishers = igdbGame.Publishers

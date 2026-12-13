@@ -19,7 +19,7 @@ const (
 	igdbAndroidPlatformID   = 34
 	igdbPCPlatformID        = 6
 	igdbSteamExternalSource = 1
-	igdbFields              = "fields name,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,cover.image_id,first_release_date,version_parent,parent_game;"
+	igdbFields              = "fields name,slug,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,cover.image_id,first_release_date,version_parent,parent_game;"
 )
 
 var (
@@ -77,6 +77,7 @@ type igdbInvolvedCompany struct {
 type igdbGameResponse struct {
 	ID                 int                   `json:"id"`
 	Name               string                `json:"name"`
+	Slug               string                `json:"slug"`
 	Platforms          []int                 `json:"platforms"`
 	Genres             []igdbNamed           `json:"genres"`
 	Themes             []igdbNamed           `json:"themes"`
@@ -99,6 +100,7 @@ type igdbExternalGameResponse struct {
 type IGDBGame struct {
 	ID           int
 	Name         string
+	Slug         string
 	Genres       []string
 	Developers   []string
 	Publishers   []string
@@ -349,6 +351,7 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 	return IGDBGame{
 		ID:           r.ID,
 		Name:         r.Name,
+		Slug:         r.Slug,
 		Genres:       genres,
 		Developers:   developers,
 		Publishers:   publishers,
@@ -473,6 +476,7 @@ func BuildAndroidPost(group *ImageGrouping) (PostData, error) {
 		Franchise:    game.Franchise,
 		Tags:         game.Tags,
 		IgdbId:       strconv.Itoa(game.ID),
+		IgdbSlug:     game.Slug,
 		Platform:     "Android",
 		ReleaseYear:  game.ReleaseYear,
 		CoverImageID: game.CoverImageID,
