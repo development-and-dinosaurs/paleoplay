@@ -9,9 +9,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -387,6 +389,7 @@ func BuildAndroidTakeoutOutputs(
 				Franchise:    igdbGame.Franchise,
 				Tags:         igdbGame.Tags,
 				IgdbId:       igdbID,
+				IgdbSlug:     igdbGame.Slug,
 				Platform:     "Android",
 				ReleaseYear:  igdbGame.ReleaseYear,
 				Backfill:     true,
@@ -424,5 +427,138 @@ func BuildAndroidTakeoutOutputs(
 		return len(ptStore.ByGame), 0, backfilled, err
 	}
 
+	_, _ = MergeAndroidTakeoutIntoGames(GamesDir, ptStore, achStore)
 	return len(ptStore.ByGame), len(achStore), backfilled, nil
+}
+
+// MergeAndroidTakeoutIntoGames upserts Google Play Games playtime and achievements
+// into data/games/<slug>.json so every Android game from Takeout has a game record.
+func MergeAndroidTakeoutIntoGames(dir string, ptStore AndroidPlaytimeStore, achStore map[string]AndroidGameAchievements) (int, error) {
+	slugs := make(map[string]bool, len(ptStore.ByGame)+len(achStore))
+	for s := range ptStore.ByGame {
+		slugs[s] = true
+	}
+	for s := range achStore {
+		slugs[s] = true
+	}
+
+	updated := 0
+	for slug := range slugs {
+		path := filepath.Join(dir, slug+".json")
+		g, err := ReadGameFile(path)
+		isNew := false
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			isNew = true
+			name := ptStore.ByGame[slug].Name
+			if name == "" {
+				name = achStore[slug].Name
+			}
+			g = GameFile{
+				Slug:      slug,
+				Name:      strings.ReplaceAll(name, ":s ", "'s "),
+				Platforms: []string{"Android"},
+				Paleoplay: PaleoplayVersion,
+			}
+		} else if !slices.Contains(g.Platforms, "Android") {
+			g.Platforms = append(g.Platforms, "Android")
+		}
+
+		if pt, ok := ptStore.ByGame[slug]; ok {
+			if pt.IgdbId != "" && g.IDs.IGDB == "" {
+				g.IDs.IGDB = pt.IgdbId
+			}
+			if pt.PackageName != "" && g.IDs.Android == "" {
+				g.IDs.Android = pt.PackageName
+			}
+			if pt.FirstPlayed != "" && (g.FirstPlayed == "" || pt.FirstPlayed < g.FirstPlayed) {
+				g.FirstPlayed = pt.FirstPlayed
+			}
+			if pt.LastPlayed != "" && (g.LastPlayed == "" || pt.LastPlayed > g.LastPlayed) {
+				g.LastPlayed = pt.LastPlayed
+			}
+			if pt.Minutes > 0 {
+				if g.Playtime == nil {
+					g.Playtime = &GamePlaytime{ByPlatform: map[string]int{}}
+				}
+				if g.Playtime.ByPlatform == nil {
+					g.Playtime.ByPlatform = map[string]int{}
+				}
+				if pt.Minutes > g.Playtime.ByPlatform["Android"] {
+					g.Playtime.ByPlatform["Android"] = pt.Minutes
+				}
+				total := 0
+				for _, m := range g.Playtime.ByPlatform {
+					total += m
+				}
+				g.Playtime.Minutes = total
+			}
+		}
+
+		if ach, ok := achStore[slug]; ok && len(ach.Unlocked) > 0 {
+			for _, u := range ach.Unlocked {
+				if u.UnlockTime <= 0 {
+					continue
+				}
+				d := time.Unix(u.UnlockTime, 0).UTC().Format("2006-01-02")
+				if g.FirstPlayed == "" || d < g.FirstPlayed {
+					g.FirstPlayed = d
+				}
+				if g.LastPlayed == "" || d > g.LastPlayed {
+					g.LastPlayed = d
+				}
+			}
+			if g.Achievements == nil || len(g.Achievements.Unlocked) == 0 {
+				unlocked := make([]UnlockedAchievement, 0, len(ach.Unlocked))
+				for _, u := range ach.Unlocked {
+					unlocked = append(unlocked, UnlockedAchievement{
+						Name:       u.Name,
+						UnlockTime: u.UnlockTime,
+					})
+				}
+				g.Achievements = &GameAchievementsRecord{
+					Total:         len(unlocked),
+					UnlockedCount: len(unlocked),
+					Unlocked:      unlocked,
+				}
+			}
+		}
+
+		if isNew && IGDBConfigured() && g.IDs.IGDB == "" {
+			if ig, igErr := GetIGDBGame(g.Name); igErr == nil {
+				g.IDs.IGDB = strconv.Itoa(ig.ID)
+				if ig.Slug != "" {
+					g.IDs.IGDBSlug = ig.Slug
+				}
+				if len(ig.Genres) > 0 {
+					g.Genres = ig.Genres
+				}
+				if len(ig.Developers) > 0 {
+					g.Developers = ig.Developers
+				}
+				if len(ig.Publishers) > 0 {
+					g.Publishers = ig.Publishers
+				}
+				if ig.Franchise != "" {
+					g.Franchises = []string{ig.Franchise}
+				}
+				if len(ig.Tags) > 0 {
+					g.Tags = ig.Tags
+				}
+				if ig.ReleaseYear > 0 {
+					g.ReleaseYear = ig.ReleaseYear
+				}
+				if cover, cErr := EnsureCover(g.Name, "", ig.CoverImageID); cErr == nil {
+					g.Cover = cover
+				}
+			}
+		}
+
+		if err := WriteGameFile(g); err == nil {
+			updated++
+		}
+	}
+	return updated, nil
 }
