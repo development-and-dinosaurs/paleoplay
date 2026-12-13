@@ -253,7 +253,7 @@ func SyncAchievements(outputPath, steamID64 string, games []OwnedGame, refresh b
 			continue
 		}
 		id := strconv.Itoa(g.AppID)
-		if !refresh {
+		if !refresh && g.PlaytimeForever > 0 {
 			if prev, ok := store[id]; ok && prev.LastPlaytimeMinutes == g.PlaytimeForever {
 				skipped++
 				continue
