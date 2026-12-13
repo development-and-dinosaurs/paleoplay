@@ -97,3 +97,46 @@ func TestCleanGameNameSlugAndMultiFranchise(t *testing.T) {
 		t.Fatalf("unexpected franchises: %v", ig.Franchises)
 	}
 }
+
+func TestHiddenGameSkippedByUpsertAndMerges(t *testing.T) {
+	tmp := t.TempDir()
+	origWD, _ := os.Getwd()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(origWD)
+
+	if err := WriteGameFile(GameFile{
+		Slug:   "secret-game",
+		Name:   "Secret Game",
+		IDs:    GameIDs{Steam: "999999"},
+		Hidden: true,
+	}); err != nil {
+		t.Fatalf("WriteGameFile: %v", err)
+	}
+
+	if err := UpsertPostToGameFile(PostData{
+		Game:    "Secret Game",
+		SteamId: "999999",
+		Date:    "2026-12-13",
+		Images:  []string{"images/posts/secret.webp"},
+	}); err != nil {
+		t.Fatalf("UpsertPostToGameFile: %v", err)
+	}
+	if updated, err := MergeSteamPlaytimeIntoGames(GamesDir, []OwnedGame{{AppID: 999999, PlaytimeForever: 120}}); err != nil || updated != 0 {
+		t.Fatalf("MergeSteamPlaytimeIntoGames = (%d, %v), want (0, nil)", updated, err)
+	}
+	if updated, err := MergeSteamAchievementsIntoGames(GamesDir, map[string]GameAchievements{
+		"999999": {Total: 10, UnlockedCount: 5},
+	}); err != nil || updated != 0 {
+		t.Fatalf("MergeSteamAchievementsIntoGames = (%d, %v), want (0, nil)", updated, err)
+	}
+
+	got, err := ReadGameFile(GameFilePath("secret-game"))
+	if err != nil {
+		t.Fatalf("ReadGameFile: %v", err)
+	}
+	if !got.Hidden || len(got.Sessions) != 0 || got.Playtime != nil || got.Achievements != nil {
+		t.Fatalf("hidden game was modified: %+v", got)
+	}
+}

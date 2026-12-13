@@ -70,6 +70,7 @@ type GameFile struct {
 	Notes        string                  `json:"notes,omitempty"`
 	Sessions     []GameSession           `json:"sessions,omitempty"`
 	Achievements *GameAchievementsRecord `json:"achievements,omitempty"`
+	Hidden       bool                    `json:"hidden,omitempty"`
 	Paleoplay    int                     `json:"paleoplay,omitempty"`
 }
 
@@ -141,6 +142,9 @@ func UpsertPostToGameFile(post PostData) error {
 			Slug: slug,
 			Name: post.Game,
 		}
+	}
+	if g.Hidden {
+		return nil
 	}
 
 	if post.Game != "" {
@@ -263,7 +267,7 @@ func MergeSteamPlaytimeIntoGames(dir string, owned []OwnedGame) (int, error) {
 	}
 	updated := 0
 	for _, g := range games {
-		if g.IDs.Steam == "" {
+		if g.Hidden || g.IDs.Steam == "" {
 			continue
 		}
 		o, ok := bySteamID[g.IDs.Steam]
@@ -302,7 +306,7 @@ func MergeSteamAchievementsIntoGames(dir string, store map[string]GameAchievemen
 	}
 	updated := 0
 	for _, g := range games {
-		if g.IDs.Steam == "" {
+		if g.Hidden || g.IDs.Steam == "" {
 			continue
 		}
 		ach, ok := store[g.IDs.Steam]
