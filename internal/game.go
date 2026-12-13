@@ -17,11 +17,12 @@ const GamesDir = "data/games"
 
 // GameIDs holds external store/database identifiers for a game.
 type GameIDs struct {
-	Steam   string `json:"steam,omitempty"`
-	IGDB    string `json:"igdb,omitempty"`
-	PSN     string `json:"psn,omitempty"`
-	Xbox    string `json:"xbox,omitempty"`
-	Android string `json:"android,omitempty"`
+	Steam    string `json:"steam,omitempty"`
+	IGDB     string `json:"igdb,omitempty"`
+	IGDBSlug string `json:"igdbSlug,omitempty"`
+	PSN      string `json:"psn,omitempty"`
+	Xbox     string `json:"xbox,omitempty"`
+	Android  string `json:"android,omitempty"`
 }
 
 // GamePlaytime holds lifetime playtime totals across platforms.
@@ -150,6 +151,9 @@ func UpsertPostToGameFile(post PostData) error {
 	}
 	if post.IgdbId != "" {
 		g.IDs.IGDB = post.IgdbId
+	}
+	if post.IgdbSlug != "" {
+		g.IDs.IGDBSlug = post.IgdbSlug
 	}
 	platform := post.Platform
 	if platform == "" && post.SteamId != "" {
