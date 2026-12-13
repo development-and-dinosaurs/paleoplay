@@ -47,7 +47,11 @@ Steam Deck minutes), and updates the lifetime snapshot.`,
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Synced playtime for %d played games (out of %d owned) to %s", written, len(games), output)
+		mergedGames, err := internal.MergeSteamPlaytimeIntoGames(internal.GamesDir, games)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Synced playtime for %d played games (out of %d owned) to %s (updated %d game files)", written, len(games), output, mergedGames)
 		if deltaGames > 0 {
 			fmt.Printf(" (+%d min across %d games on %s)", deltaMinutes, deltaGames, now.Format("2006-01-02"))
 		}

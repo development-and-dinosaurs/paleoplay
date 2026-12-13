@@ -2,11 +2,9 @@ package internal
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
-	"text/template"
 	"time"
 )
 
@@ -233,26 +231,98 @@ func AugmentPost(postData PostData) {
 	}
 }
 
-// WritePost renders the post to disk.
-func WritePost(postData PostData) error {
-	tmpl, err := template.New("post").Parse(postTemplate)
-	if err != nil {
-		return fmt.Errorf("could not parse post template: %w", err)
+// AugmentGame refreshes IGDB/Steam metadata, releaseYear, and local cover art
+// on a single data/games/<slug>.json file while preserving sessions, playtime,
+// achievements, and manual notes/status/rating.
+func AugmentGame(g GameFile) error {
+	if g.IDs.Steam == "" && g.IDs.IGDB != "" {
+		if !IGDBConfigured() {
+			return nil
+		}
+		igdbGame, err := GetIGDBGame("igdb:" + g.IDs.IGDB)
+		if err != nil {
+			return err
+		}
+		g.Genres = firstNonEmptySlice(igdbGame.Genres, g.Genres)
+		g.Developers = firstNonEmptySlice(igdbGame.Developers, g.Developers)
+		g.Publishers = firstNonEmptySlice(igdbGame.Publishers, g.Publishers)
+		if igdbGame.Franchise != "" {
+			g.Franchises = []string{igdbGame.Franchise}
+		}
+		g.Tags = igdbGame.Tags
+		if igdbGame.ReleaseYear > 0 {
+			g.ReleaseYear = igdbGame.ReleaseYear
+		}
+		if cover, err := EnsureCover(g.Name, "", igdbGame.CoverImageID); err == nil {
+			g.Cover = cover
+		}
+		g.Paleoplay = PaleoplayVersion
+		return WriteGameFile(g)
 	}
-	filename := "content/posts/" + postData.FileName()
-	if err := os.MkdirAll("content/posts/", 0777); err != nil {
-		return fmt.Errorf("could not create posts directory: %w", err)
+
+	if g.IDs.Steam != "" {
+		steamId := g.IDs.Steam
+		if IGDBConfigured() {
+			igdbGame, err := GetIGDBGameBySteamID(steamId, g.Name)
+			if err == nil {
+				g.IDs.IGDB = strconv.Itoa(igdbGame.ID)
+				g.Genres = igdbGame.Genres
+				g.Developers = igdbGame.Developers
+				g.Publishers = igdbGame.Publishers
+				if igdbGame.Franchise != "" {
+					g.Franchises = []string{igdbGame.Franchise}
+				}
+				g.Tags = igdbGame.Tags
+				if igdbGame.ReleaseYear > 0 {
+					g.ReleaseYear = igdbGame.ReleaseYear
+				}
+				if len(g.Genres) == 0 || len(g.Developers) == 0 || len(g.Publishers) == 0 {
+					if apiDetails, err := cachedSteamApiDetails(steamId); err == nil {
+						g.Genres = firstNonEmptySlice(g.Genres, apiDetails.Genres)
+						g.Developers = firstNonEmptySlice(g.Developers, apiDetails.Developers)
+						g.Publishers = firstNonEmptySlice(g.Publishers, apiDetails.Publishers)
+					}
+				}
+				if cover, err := EnsureCover(g.Name, steamId, igdbGame.CoverImageID); err == nil {
+					g.Cover = cover
+				}
+				g.Paleoplay = PaleoplayVersion
+				return WriteGameFile(g)
+			}
+			fmt.Printf("  IGDB lookup failed for %s (%s), falling back to Steam: %v\n", steamId, g.Name, err)
+		}
+
+		apiDetails, err := cachedSteamApiDetails(steamId)
+		if err != nil {
+			return err
+		}
+		storeDetails, inCache := gameStoreDetails[steamId]
+		if !inCache {
+			storeDetails, err = GetGameStoreDetails(steamId)
+			gameStoreDetails[steamId] = storeDetails
+			if err != nil {
+				return err
+			}
+		}
+		if storeDetails.Franchise != "" {
+			g.Franchises = []string{storeDetails.Franchise}
+		}
+		g.Genres = apiDetails.Genres
+		g.Developers = apiDetails.Developers
+		g.Publishers = apiDetails.Publishers
+		g.Tags = storeDetails.Tags
+		if cover, err := EnsureCover(g.Name, steamId, ""); err == nil {
+			g.Cover = cover
+		}
+		g.Paleoplay = PaleoplayVersion
+		return WriteGameFile(g)
 	}
-	file, err := os.Create(filename)
-	if err != nil {
-		return fmt.Errorf("could not create %s: %w", filename, err)
-	}
-	defer file.Close()
-	if err := tmpl.Execute(file, postData); err != nil {
-		return fmt.Errorf("could not write %s: %w", filename, err)
-	}
-	fmt.Printf("  Wrote %s\n", filename)
 	return nil
+}
+
+// WritePost upserts the post's session and metadata into data/games/<slug>.json.
+func WritePost(postData PostData) error {
+	return UpsertPostToGameFile(postData)
 }
 
 func GroupScreenshots(screenshots []Screenshot) (imageGroupings []ImageGrouping) {
