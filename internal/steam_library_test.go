@@ -5,12 +5,21 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestSyncSteamLibraryToGames(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "GetTagList"):
+			w.Write([]byte(`{"response":{"tags":[{"tagid":1,"name":"Indie"},{"tagid":2,"name":"Cozy"},{"tagid":3,"name":"Cute"}]}}`))
+			return
+		case strings.Contains(r.URL.Path, "GetItems"):
+			w.Write([]byte(`{"response":{"store_items":[{"appid":3788420,"tagids":[1,2]},{"appid":3164330,"tagids":[2,3]}]}}`))
+			return
+		}
 		appID := r.URL.Query().Get("appids")
 		switch appID {
 		case "3788420":
@@ -26,13 +35,19 @@ func TestSyncSteamLibraryToGames(t *testing.T) {
 	defer srv.Close()
 
 	origStore := steamStoreBaseURL
+	origAPI := steamApiBaseURL
+	origTagCache := tagNameCache
 	origInterval := minRequestInterval
 	origCover := steamCoverBaseURL
 	steamStoreBaseURL = srv.URL
+	steamApiBaseURL = srv.URL + "/"
+	tagNameCache = nil
 	minRequestInterval = 0
 	steamCoverBaseURL = srv.URL // 404 for covers in test
 	defer func() {
 		steamStoreBaseURL = origStore
+		steamApiBaseURL = origAPI
+		tagNameCache = origTagCache
 		minRequestInterval = origInterval
 		steamCoverBaseURL = origCover
 		ResetCoverCache()
@@ -97,6 +112,9 @@ func TestSyncSteamLibraryToGames(t *testing.T) {
 	}
 	if scratch.IDs.Steam != "3788420" || scratch.Playtime.Minutes != 341 || scratch.Developers[0] != "Square Enix" {
 		t.Fatalf("unexpected scratch-inc.json: %+v", scratch)
+	}
+	if len(scratch.SteamTags) != 2 || scratch.SteamTags[0] != "Indie" || scratch.SteamTags[1] != "Cozy" {
+		t.Fatalf("unexpected scratch-inc steamTags: %v", scratch.SteamTags)
 	}
 	if _, err := os.Stat(filepath.Join(GamesDir, "lossless-scaling.json")); !os.IsNotExist(err) {
 		t.Fatalf("expected non-game application lossless-scaling.json to be skipped")

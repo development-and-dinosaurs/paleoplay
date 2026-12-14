@@ -63,6 +63,7 @@ type GameFile struct {
 	Publishers   []string                `json:"publishers,omitempty"`
 	Franchises   []string                `json:"franchises,omitempty"`
 	Tags         []string                `json:"tags,omitempty"`
+	SteamTags    []string                `json:"steamTags,omitempty"`
 	Playtime     *GamePlaytime           `json:"playtime,omitempty"`
 	FirstPlayed  string                  `json:"firstPlayed,omitempty"`
 	LastPlayed   string                  `json:"lastPlayed,omitempty"`
