@@ -380,7 +380,24 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 			franchises = append(franchises, fr.Name)
 		}
 	}
-	if len(franchises) == 0 {
+	// IGDB tags every guest/cameo IP into the plural `franchises` field for
+	// crossovers (e.g. Smash Bros., Mario Kart, LEGO Dimensions). Keep up to
+	// 3 franchises so dual-IP titles (e.g. LEGO Jurassic World, Mario + Rabbids)
+	// stay intact, and collapse larger crossover dumps to the single primary
+	// `franchise` or IGDB `collections` (game series).
+	const maxCrossoverFranchises = 3
+	if len(franchises) > maxCrossoverFranchises {
+		franchises = nil
+		if r.Franchise != nil && r.Franchise.Name != "" {
+			franchises = []string{r.Franchise.Name}
+		} else {
+			for _, col := range r.Collections {
+				if col.Name != "" && !slices.Contains(franchises, col.Name) {
+					franchises = append(franchises, col.Name)
+				}
+			}
+		}
+	} else if len(franchises) == 0 {
 		for _, col := range r.Collections {
 			if col.Name != "" && !slices.Contains(franchises, col.Name) {
 				franchises = append(franchises, col.Name)
