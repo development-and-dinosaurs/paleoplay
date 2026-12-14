@@ -209,7 +209,7 @@ func SyncAchievements(outputPath, steamID64 string, games []OwnedGame, refresh b
 	var played []OwnedGame
 	seen := make(map[int]bool, len(games))
 	for _, g := range games {
-		if g.PlaytimeForever > 0 {
+		if g.TotalPlaytime() > 0 {
 			played = append(played, g)
 			seen[g.AppID] = true
 		}
@@ -253,14 +253,15 @@ func SyncAchievements(outputPath, steamID64 string, games []OwnedGame, refresh b
 			continue
 		}
 		id := strconv.Itoa(g.AppID)
-		if !refresh && g.PlaytimeForever > 0 {
-			if prev, ok := store[id]; ok && prev.LastPlaytimeMinutes == g.PlaytimeForever {
+		totalPlaytime := g.TotalPlaytime()
+		if !refresh && totalPlaytime > 0 {
+			if prev, ok := store[id]; ok && prev.LastPlaytimeMinutes == totalPlaytime {
 				skipped++
 				continue
 			}
 		}
 
-		ga, fetchErr := FetchGameAchievements(steamID64, id, g.Name, g.PlaytimeForever)
+		ga, fetchErr := FetchGameAchievements(steamID64, id, g.Name, totalPlaytime)
 		if fetchErr != nil {
 			fmt.Printf("  Skipping achievements for %s (%s): %v\n", g.Name, id, fetchErr)
 			failed++

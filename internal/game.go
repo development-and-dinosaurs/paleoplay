@@ -290,7 +290,7 @@ func LoadAllGames(dir string) ([]GameFile, error) {
 func MergeSteamPlaytimeIntoGames(dir string, owned []OwnedGame) (int, error) {
 	bySteamID := make(map[string]OwnedGame, len(owned))
 	for _, o := range owned {
-		if o.PlaytimeForever > 0 {
+		if o.TotalPlaytime() > 0 {
 			bySteamID[strconv.Itoa(o.AppID)] = o
 		}
 	}
@@ -313,10 +313,11 @@ func MergeSteamPlaytimeIntoGames(dir string, owned []OwnedGame) (int, error) {
 		if g.Playtime.ByPlatform == nil {
 			g.Playtime.ByPlatform = make(map[string]int)
 		}
-		if g.Playtime.ByPlatform["Steam"] == o.PlaytimeForever && g.Playtime.DeckMinutes == o.PlaytimeDeck {
+		steamTotal := o.TotalPlaytime()
+		if g.Playtime.ByPlatform["Steam"] == steamTotal && g.Playtime.DeckMinutes == o.PlaytimeDeck {
 			continue
 		}
-		g.Playtime.ByPlatform["Steam"] = o.PlaytimeForever
+		g.Playtime.ByPlatform["Steam"] = steamTotal
 		g.Playtime.DeckMinutes = o.PlaytimeDeck
 		total := 0
 		for _, m := range g.Playtime.ByPlatform {

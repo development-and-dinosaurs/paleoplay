@@ -113,6 +113,69 @@ func TestSyncPlaytimeBaselineAndDailyDeltas(t *testing.T) {
 	}
 }
 
+func TestSyncPlaytimeDisconnectedMigrationAndDeltas(t *testing.T) {
+	tmp := t.TempDir()
+	snapshot := filepath.Join(tmp, "data", "playtime.json")
+	day := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+
+	// Simulate an existing pre-disconnected playtime.json snapshot.
+	oldSnapshot := map[string]PlaytimeEntry{
+		"952040": {Name: "MUSYNX", Minutes: 4, LastPlayed: 1777094866},
+		"365670": {Name: "Godot Engine", Minutes: 1000, LastPlayed: day.Unix()},
+	}
+	if err := writeJSONFile(snapshot, oldSnapshot); err != nil {
+		t.Fatal(err)
+	}
+
+	// Migration run: MUSYNX has 113m historical disconnected playtime (no new online play),
+	// Godot has 500m historical disconnected playtime + 20m genuine new online play.
+	first := []OwnedGame{
+		{AppID: 952040, Name: "MUSYNX", PlaytimeForever: 4, PlaytimeDisconnected: 113, LastPlayed: 1777094866},
+		{AppID: 365670, Name: "Godot Engine", PlaytimeForever: 1020, PlaytimeDisconnected: 500, LastPlayed: day.Unix()},
+	}
+	written, dGames, dMin, err := SyncPlaytime(snapshot, first, day)
+	if err != nil {
+		t.Fatalf("migration SyncPlaytime error: %v", err)
+	}
+	if written != 2 {
+		t.Fatalf("written = %d, want 2", written)
+	}
+	// Only Godot's 20m new online play should appear in today's delta; historical disconnected must not.
+	if dGames != 1 || dMin != 20 {
+		t.Fatalf("migration deltas = (%d, %d), want (1, 20)", dGames, dMin)
+	}
+
+	// Snapshot must now store combined totals + disconnectedMinutes.
+	raw, err := os.ReadFile(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap map[string]PlaytimeEntry
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap["952040"].Minutes != 117 || snap["952040"].DisconnectedMinutes != 113 {
+		t.Fatalf("MUSYNX snapshot = %+v, want Minutes=117 DisconnectedMinutes=113", snap["952040"])
+	}
+	if snap["365670"].Minutes != 1520 || snap["365670"].DisconnectedMinutes != 500 {
+		t.Fatalf("Godot snapshot = %+v, want Minutes=1520 DisconnectedMinutes=500", snap["365670"])
+	}
+
+	// Subsequent run: new offline playtime (30m) on MUSYNX must be recorded in daily delta.
+	nextDay := day.AddDate(0, 0, 1)
+	second := []OwnedGame{
+		{AppID: 952040, Name: "MUSYNX", PlaytimeForever: 4, PlaytimeDisconnected: 143, LastPlayed: nextDay.Unix()},
+		{AppID: 365670, Name: "Godot Engine", PlaytimeForever: 1020, PlaytimeDisconnected: 500, LastPlayed: day.Unix()},
+	}
+	_, dGames, dMin, err = SyncPlaytime(snapshot, second, nextDay)
+	if err != nil {
+		t.Fatalf("subsequent SyncPlaytime error: %v", err)
+	}
+	if dGames != 1 || dMin != 30 {
+		t.Fatalf("subsequent deltas = (%d, %d), want (1, 30)", dGames, dMin)
+	}
+}
+
 func TestSyncAchievementsIncrementalAndPerfected(t *testing.T) {
 	var playerCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

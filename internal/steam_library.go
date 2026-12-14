@@ -60,7 +60,7 @@ func SyncSteamLibraryToGames(dir string, owned []OwnedGame, maxNew int) (created
 
 	var candidates []OwnedGame
 	for _, o := range owned {
-		if o.PlaytimeForever > 0 {
+		if o.TotalPlaytime() > 0 {
 			candidates = append(candidates, o)
 		}
 	}
@@ -69,8 +69,8 @@ func SyncSteamLibraryToGames(dir string, owned []OwnedGame, maxNew int) (created
 		if candidates[i].LastPlayed != candidates[j].LastPlayed {
 			return candidates[i].LastPlayed > candidates[j].LastPlayed
 		}
-		if candidates[i].PlaytimeForever != candidates[j].PlaytimeForever {
-			return candidates[i].PlaytimeForever > candidates[j].PlaytimeForever
+		if candidates[i].TotalPlaytime() != candidates[j].TotalPlaytime() {
+			return candidates[i].TotalPlaytime() > candidates[j].TotalPlaytime()
 		}
 		return candidates[i].AppID < candidates[j].AppID
 	})
@@ -86,7 +86,7 @@ func SyncSteamLibraryToGames(dir string, owned []OwnedGame, maxNew int) (created
 		if g.Playtime.ByPlatform == nil {
 			g.Playtime.ByPlatform = make(map[string]int)
 		}
-		g.Playtime.ByPlatform["Steam"] = o.PlaytimeForever
+		g.Playtime.ByPlatform["Steam"] = o.TotalPlaytime()
 		g.Playtime.DeckMinutes = o.PlaytimeDeck
 		total := 0
 		for _, m := range g.Playtime.ByPlatform {
@@ -183,9 +183,9 @@ func SyncSteamLibraryToGames(dir string, owned []OwnedGame, maxNew int) (created
 			Developers: normalizeCompanyList(details.Developers),
 			Publishers: normalizeCompanyList(details.Publishers),
 			Playtime: &GamePlaytime{
-				Minutes:     o.PlaytimeForever,
+				Minutes:     o.TotalPlaytime(),
 				DeckMinutes: o.PlaytimeDeck,
-				ByPlatform:  map[string]int{"Steam": o.PlaytimeForever},
+				ByPlatform:  map[string]int{"Steam": o.TotalPlaytime()},
 			},
 			Paleoplay: 6,
 		}
@@ -233,7 +233,7 @@ func SyncSteamLibraryToGames(dir string, owned []OwnedGame, maxNew int) (created
 		if err := WriteGameFile(g); err != nil {
 			return created, merged, skipped, err
 		}
-		fmt.Printf("  Created %s (Steam %s, %dm)\n", GameFilePath(g.Slug), appID, o.PlaytimeForever)
+		fmt.Printf("  Created %s (Steam %s, %dm)\n", GameFilePath(g.Slug), appID, o.TotalPlaytime())
 		bySteamID[appID] = g
 		bySlug[g.Slug] = g
 		created++
