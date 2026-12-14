@@ -179,3 +179,51 @@ func TestMergeAndroidTakeoutDeduplicatesByIGDBAndAndroidID(t *testing.T) {
 		t.Fatalf("expected 1 merged achievement in canonical file, got %+v", canon.Achievements)
 	}
 }
+
+func TestBuildAndroidTakeoutOutputsUsesExistingAndroidID(t *testing.T) {
+	tmp := t.TempDir()
+	origWD, _ := os.Getwd()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(origWD)
+
+	if err := WriteGameFile(GameFile{
+		Slug:      "monster-hunter-now",
+		Name:      "Monster Hunter Now",
+		Platforms: []string{"Android"},
+		IDs:       GameIDs{IGDB: "247545", Android: "com.nianticlabs.monsterhunter"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Even if IGDB would have mis-matched this package to Monster Hunter 3 Ultimate,
+	// BuildAndroidTakeoutOutputs must use the already-linked game file.
+	parsed := TakeoutData{
+		Playtime: []TakeoutPlaytimeFragment{
+			{Date: "2026-05-04", PackageName: "com.nianticlabs.monsterhunter", Seconds: 3600},
+		},
+		Achievements: map[string][]TakeoutUnlockedAchievement{},
+	}
+	ptOut := filepath.Join(tmp, "data", "android-playtime.json")
+	achOut := filepath.Join(tmp, "data", "android-achievements.json")
+	InitIGDB("", "")
+
+	ptN, _, _, err := BuildAndroidTakeoutOutputs(parsed, nil, ptOut, achOut, false, 0)
+	if err != nil {
+		t.Fatalf("BuildAndroidTakeoutOutputs error: %v", err)
+	}
+	if ptN != 1 {
+		t.Fatalf("ptN = %d, want 1", ptN)
+	}
+	store, err := LoadAndroidPlaytimeStore(ptOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.ByGame["monster-hunter-now"]; !ok {
+		t.Fatalf("expected monster-hunter-now in ByGame, got %+v", store.ByGame)
+	}
+	if store.ByGame["monster-hunter-now"].IgdbId != "247545" || store.Daily["2026-05-04"]["monster-hunter-now"] != 60 {
+		t.Fatalf("unexpected monster-hunter-now entry: %+v daily=%+v", store.ByGame["monster-hunter-now"], store.Daily)
+	}
+}
