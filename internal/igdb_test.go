@@ -349,3 +349,86 @@ func TestNormalizeCompanyName(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeIGDBGameCrossoverFranchises(t *testing.T) {
+	cases := []struct {
+		name           string
+		resp           igdbGameResponse
+		wantFranchises []string
+	}{
+		{
+			name: "dual-IP game keeps both franchises",
+			resp: igdbGameResponse{
+				Name:       "LEGO Jurassic World",
+				Franchise:  &igdbNamed{Name: "Jurassic Park"},
+				Franchises: []igdbNamed{{Name: "LEGO"}},
+			},
+			wantFranchises: []string{"Jurassic Park", "LEGO"},
+		},
+		{
+			name: "three franchises kept",
+			resp: igdbGameResponse{
+				Name:       "KINGDOM HEARTS FINAL MIX",
+				Franchise:  &igdbNamed{Name: "Kingdom Hearts"},
+				Franchises: []igdbNamed{{Name: "Disney"}, {Name: "Final Fantasy"}},
+			},
+			wantFranchises: []string{"Kingdom Hearts", "Disney", "Final Fantasy"},
+		},
+		{
+			name: "crossover dump with primary franchise collapses to primary",
+			resp: igdbGameResponse{
+				Name:      "Mario Kart 8 Deluxe",
+				Franchise: &igdbNamed{Name: "Mario"},
+				Franchises: []igdbNamed{
+					{Name: "The Legend of Zelda"},
+					{Name: "Animal Crossing"},
+					{Name: "F-Zero"},
+					{Name: "Splatoon"},
+				},
+				Collections: []igdbNamed{{Name: "Mario Kart"}},
+			},
+			wantFranchises: []string{"Mario"},
+		},
+		{
+			name: "crossover dump without primary franchise falls back to collections",
+			resp: igdbGameResponse{
+				Name: "Super Smash Bros. Ultimate",
+				Franchises: []igdbNamed{
+					{Name: "Metroid"},
+					{Name: "Kirby"},
+					{Name: "Final Fantasy"},
+					{Name: "Street Fighter"},
+				},
+				Collections: []igdbNamed{{Name: "Super Smash Bros."}},
+			},
+			wantFranchises: []string{"Super Smash Bros."},
+		},
+		{
+			name: "crossover dump without primary franchise or collections clears franchises",
+			resp: igdbGameResponse{
+				Name: "MultiVersus",
+				Franchises: []igdbNamed{
+					{Name: "Batman"},
+					{Name: "Adventure Time"},
+					{Name: "Game of Thrones"},
+					{Name: "Looney Tunes"},
+				},
+			},
+			wantFranchises: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := normalizeIGDBGame(tc.resp)
+			if len(got.Franchises) != len(tc.wantFranchises) {
+				t.Fatalf("Franchises = %v, want %v", got.Franchises, tc.wantFranchises)
+			}
+			for i := range tc.wantFranchises {
+				if got.Franchises[i] != tc.wantFranchises[i] {
+					t.Fatalf("Franchises[%d] = %q, want %q (full=%v)", i, got.Franchises[i], tc.wantFranchises[i], got.Franchises)
+				}
+			}
+		})
+	}
+}
