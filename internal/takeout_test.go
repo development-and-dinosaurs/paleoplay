@@ -3,6 +3,8 @@ package internal
 import (
 	"archive/zip"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -98,5 +100,82 @@ func TestFindLatestAndParseTakeoutZip(t *testing.T) {
 	mho := store.ByGame["monster-hunter-outlanders"]
 	if mho.Minutes != 60 || mho.Days != 1 || store.Daily["2026-12-12"]["monster-hunter-outlanders"] != 60 {
 		t.Fatalf("unexpected MHO store entry: %+v, daily=%+v", mho, store.Daily)
+	}
+}
+
+func TestMergeAndroidTakeoutDeduplicatesByIGDBAndAndroidID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			w.Write([]byte(`{"access_token":"tok","expires_in":3600}`))
+		case "/games":
+			w.Write([]byte(`[{"id":288324,"name":"Pokémon Trading Card Game Pocket","slug":"pokemon-trading-card-game-pocket"}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	origToken := twitchTokenURL
+	origGames := igdbGamesURL
+	twitchTokenURL = srv.URL + "/token"
+	igdbGamesURL = srv.URL + "/games"
+	InitIGDB("cid", "csec")
+	defer func() {
+		twitchTokenURL = origToken
+		igdbGamesURL = origGames
+		InitIGDB("", "")
+	}()
+
+	tmp := t.TempDir()
+	origWD, _ := os.Getwd()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(origWD)
+
+	// Existing canonical game with IGDB 288324 and Android package ID.
+	if err := WriteGameFile(GameFile{
+		Slug:        "pok-mon-trading-card-game-pocket",
+		Name:        "Pokémon Trading Card Game Pocket",
+		Platforms:   []string{"Android"},
+		IDs:         GameIDs{IGDB: "288324", Android: "jp.pokemon.pokemontcgp"},
+		FirstPlayed: "2024-10-30",
+		LastPlayed:  "2024-12-09",
+		Playtime:    &GamePlaytime{Minutes: 470, ByPlatform: map[string]int{"Android": 470}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Takeout achievements arrive under alternate display title "Pokémon TCG Pocket" (different slug).
+	achStore := map[string]AndroidGameAchievements{
+		"pok-mon-tcg-pocket": {
+			Name: "Pokémon TCG Pocket",
+			Unlocked: []TakeoutUnlockedAchievement{
+				{Name: "Raise your player level", UnlockTime: 1797149582},
+			},
+		},
+	}
+
+	updated, err := MergeAndroidTakeoutIntoGames(GamesDir, AndroidPlaytimeStore{}, achStore)
+	if err != nil {
+		t.Fatalf("MergeAndroidTakeoutIntoGames error: %v", err)
+	}
+	if updated != 1 {
+		t.Fatalf("updated = %d, want 1", updated)
+	}
+
+	// Must NOT have created duplicate pok-mon-tcg-pocket.json.
+	if _, err := os.Stat(filepath.Join(GamesDir, "pok-mon-tcg-pocket.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected duplicate pok-mon-tcg-pocket.json NOT to be created")
+	}
+
+	// Canonical file must now have the merged achievement.
+	canon, err := ReadGameFile(filepath.Join(GamesDir, "pok-mon-trading-card-game-pocket.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canon.Achievements == nil || canon.Achievements.UnlockedCount != 1 {
+		t.Fatalf("expected 1 merged achievement in canonical file, got %+v", canon.Achievements)
 	}
 }
