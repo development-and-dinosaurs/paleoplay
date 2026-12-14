@@ -317,9 +317,9 @@ func BuildAndroidTakeoutOutputs(
 	}
 	sort.Strings(pkgs)
 
-	ptStore := AndroidPlaytimeStore{
-		ByGame: make(map[string]AndroidPlaytimeGame),
-		Daily:  make(map[string]map[string]int),
+	ptStore, err := LoadAndroidPlaytimeStore(playtimePath)
+	if err != nil {
+		return 0, 0, 0, err
 	}
 
 	var existingSlugs map[string]bool
@@ -354,7 +354,9 @@ func BuildAndroidTakeoutOutputs(
 			if ptStore.Daily[d] == nil {
 				ptStore.Daily[d] = make(map[string]int)
 			}
-			ptStore.Daily[d][slug] += mins
+			if mins > ptStore.Daily[d][slug] {
+				ptStore.Daily[d][slug] = mins
+			}
 		}
 		sort.Strings(dates)
 
@@ -368,14 +370,6 @@ func BuildAndroidTakeoutOutputs(
 		entry.PackageName = pkg
 		if igdbID != "" {
 			entry.IgdbId = igdbID
-		}
-		entry.Minutes += totalMin
-		entry.Days += len(dates)
-		if entry.FirstPlayed == "" || dates[0] < entry.FirstPlayed {
-			entry.FirstPlayed = dates[0]
-		}
-		if dates[len(dates)-1] > entry.LastPlayed {
-			entry.LastPlayed = dates[len(dates)-1]
 		}
 		ptStore.ByGame[slug] = entry
 
@@ -406,6 +400,8 @@ func BuildAndroidTakeoutOutputs(
 			}
 		}
 	}
+
+	RecomputeAndroidPlaytimeTotals(&ptStore)
 
 	if err := writeJSONFile(playtimePath, ptStore); err != nil {
 		return 0, 0, backfilled, err
