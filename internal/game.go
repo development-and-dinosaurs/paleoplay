@@ -153,9 +153,27 @@ func UpsertPostToGameFile(post PostData) error {
 		if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		g = GameFile{
-			Slug: slug,
-			Name: post.Game,
+		// Before creating a new game file, check if an existing game already
+		// shares the same IGDB or Steam ID (e.g. accented IGDB titles like
+		// "Pokémon Trading Card Game Pocket" vs canonical "pokemon-tcg-pocket").
+		matched := false
+		if post.IgdbId != "" || post.SteamId != "" {
+			if existing, lErr := LoadAllGames(GamesDir); lErr == nil {
+				for _, eg := range existing {
+					if (post.IgdbId != "" && eg.IDs.IGDB == post.IgdbId) ||
+						(post.SteamId != "" && eg.IDs.Steam == post.SteamId) {
+						g = eg
+						matched = true
+						break
+					}
+				}
+			}
+		}
+		if !matched {
+			g = GameFile{
+				Slug: slug,
+				Name: post.Game,
+			}
 		}
 	}
 	if g.Hidden {
@@ -240,7 +258,7 @@ func UpsertPostToGameFile(post PostData) error {
 	if err := WriteGameFile(g); err != nil {
 		return err
 	}
-	fmt.Printf("  Updated %s\n", path)
+	fmt.Printf("  Updated %s\n", GameFilePath(g.Slug))
 	return nil
 }
 

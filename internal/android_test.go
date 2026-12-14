@@ -74,6 +74,14 @@ func TestParseAndroidFilename(t *testing.T) {
 			wantOK:   false,
 		},
 		{
+			name:     "square enix android_googleplay package with uppercase suffix and activity",
+			filename: "Screenshot_20261212_112751_com_square_enix_android_googleplay_DD_UnityPlayerActivity.png",
+			wantDate: "2026-12-12",
+			wantRaw:  "com_square_enix_android_googleplay_DD",
+			wantDot:  "com.square.enix.android.googleplay.DD",
+			wantOK:   true,
+		},
+		{
 			name:     "non-image ignored",
 			filename: "Screenshot_20261212_112751_com_tencent_mhadv_MainActivity.txt",
 			wantOK:   false,

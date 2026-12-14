@@ -140,3 +140,47 @@ func TestHiddenGameSkippedByUpsertAndMerges(t *testing.T) {
 		t.Fatalf("hidden game was modified: %+v", got)
 	}
 }
+
+func TestUpsertPostToGameFileDeduplicatesByIGDBID(t *testing.T) {
+	tmp := t.TempDir()
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	if err := WriteGameFile(GameFile{
+		Slug:      "pokemon-tcg-pocket",
+		Name:      "Pokémon TCG Pocket",
+		Platforms: []string{"Android"},
+		IDs:       GameIDs{IGDB: "288324", Android: "jp.pokemon.pokemontcgp"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Post arrives with accented IGDB title that would otherwise derive a new slug.
+	if err := UpsertPostToGameFile(PostData{
+		Date:     "2026-12-13",
+		Game:     "Pokémon Trading Card Game Pocket",
+		Platform: "Android",
+		IgdbId:   "288324",
+		Images:   []string{"2026-12-13-tcg-1.webp"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Canonical file should have the new session; duplicate slug must not exist.
+	if _, err := os.Stat(GameFilePath("pok-mon-trading-card-game-pocket")); !os.IsNotExist(err) {
+		t.Fatalf("expected no duplicate game file for accented slug")
+	}
+	got, err := ReadGameFile(GameFilePath("pokemon-tcg-pocket"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Sessions) != 1 || got.Sessions[0].Date != "2026-12-13" {
+		t.Fatalf("expected session merged into pokemon-tcg-pocket, got %+v", got.Sessions)
+	}
+}
