@@ -371,14 +371,24 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 		}
 	}
 
+	appendUniqueFold := func(list []string, name string) []string {
+		if name == "" {
+			return list
+		}
+		for _, existing := range list {
+			if strings.EqualFold(existing, name) {
+				return list
+			}
+		}
+		return append(list, name)
+	}
+
 	var franchises []string
-	if r.Franchise != nil && r.Franchise.Name != "" {
-		franchises = append(franchises, r.Franchise.Name)
+	if r.Franchise != nil {
+		franchises = appendUniqueFold(franchises, r.Franchise.Name)
 	}
 	for _, fr := range r.Franchises {
-		if fr.Name != "" && !slices.Contains(franchises, fr.Name) {
-			franchises = append(franchises, fr.Name)
-		}
+		franchises = appendUniqueFold(franchises, fr.Name)
 	}
 	// IGDB tags every guest/cameo IP into the plural `franchises` field for
 	// crossovers (e.g. Smash Bros., Mario Kart, LEGO Dimensions). Keep up to
@@ -392,16 +402,15 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 			franchises = []string{r.Franchise.Name}
 		} else {
 			for _, col := range r.Collections {
-				if col.Name != "" && !slices.Contains(franchises, col.Name) {
-					franchises = append(franchises, col.Name)
-				}
+				franchises = appendUniqueFold(franchises, col.Name)
 			}
 		}
-	} else if len(franchises) == 0 {
+	} else {
+		// Merge IGDB `collections` (parent series like "Science Adventure" on
+		// Steins;Gate) so multi-collection games aren't truncated to just the
+		// primary franchise.
 		for _, col := range r.Collections {
-			if col.Name != "" && !slices.Contains(franchises, col.Name) {
-				franchises = append(franchises, col.Name)
-			}
+			franchises = appendUniqueFold(franchises, col.Name)
 		}
 	}
 	franchise := ""

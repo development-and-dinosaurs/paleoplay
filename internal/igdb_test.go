@@ -404,6 +404,15 @@ func TestNormalizeIGDBGameCrossoverFranchises(t *testing.T) {
 			wantFranchises: []string{"Super Smash Bros."},
 		},
 		{
+			name: "non-crossover merges parent collections and deduplicates case-insensitively",
+			resp: igdbGameResponse{
+				Name:        "STEINS;GATE",
+				Franchise:   &igdbNamed{Name: "Steins;Gate"},
+				Collections: []igdbNamed{{Name: "STEINS;GATE"}, {Name: "Science Adventure"}},
+			},
+			wantFranchises: []string{"Steins;Gate", "Science Adventure"},
+		},
+		{
 			name: "crossover dump without primary franchise or collections clears franchises",
 			resp: igdbGameResponse{
 				Name: "MultiVersus",
