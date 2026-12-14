@@ -150,3 +150,85 @@ func TestMergeAndroidUsageDirIdempotentAndPreservesExisting(t *testing.T) {
 		t.Fatalf("unexpected updated game file: playtime=%+v lastPlayed=%q", gf.Playtime, gf.LastPlayed)
 	}
 }
+
+func TestMergeAndroidUsageDirSumsAcrossDevices(t *testing.T) {
+	tmp := t.TempDir()
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	usageDir := filepath.Join(tmp, "usage")
+	playtimePath := filepath.Join(tmp, "android-playtime.json")
+	if err := os.MkdirAll(usageDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(GamesDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSONFile(filepath.Join(GamesDir, "pokemon-tcg-pocket.json"), GameFile{
+		Slug:      "pokemon-tcg-pocket",
+		Name:      "Pokémon TCG Pocket",
+		Platforms: []string{"Android"},
+		IDs:       GameIDs{Android: "jp.pokemon.pokemontcgp"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Legacy v0.4.1 un-tagged file (should be ignored once device-tagged files exist for the same date).
+	legacy := DailyUsageExport{
+		SchemaVersion: 1,
+		Date:          "2026-12-13",
+		ExportedAt:    "2026-12-14T00:00:00Z",
+		Games: []GameUsageEntry{
+			{PackageName: "jp.pokemon.pokemontcgp", AppName: "Pokémon TCG Pocket", Minutes: 20},
+		},
+	}
+	// Device 1 + Device 2 both playing the same game on 2026-12-13.
+	dev1 := DailyUsageExport{
+		SchemaVersion: 1,
+		Date:          "2026-12-13",
+		DeviceID:      "pixel-9-pro-xl",
+		ExportedAt:    "2026-12-14T01:00:00Z",
+		Games: []GameUsageEntry{
+			{PackageName: "jp.pokemon.pokemontcgp", AppName: "Pokémon TCG Pocket", Minutes: 20},
+		},
+	}
+	dev2 := DailyUsageExport{
+		SchemaVersion: 1,
+		Date:          "2026-12-13",
+		DeviceID:      "galaxy-tab-s9",
+		ExportedAt:    "2026-12-14T01:05:00Z",
+		Games: []GameUsageEntry{
+			{PackageName: "jp.pokemon.pokemontcgp", AppName: "Pokémon TCG Pocket", Minutes: 35},
+		},
+	}
+	if err := writeJSONFile(filepath.Join(usageDir, "usage-2026-12-13.json"), legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSONFile(filepath.Join(usageDir, "usage-2026-12-13-pixel-9-pro-xl.json"), dev1); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSONFile(filepath.Join(usageDir, "usage-2026-12-13-galaxy-tab-s9.json"), dev2); err != nil {
+		t.Fatal(err)
+	}
+
+	// Run twice to verify idempotency (20 + 35 = 55m, NOT 75m and NOT 110m).
+	for i := 0; i < 2; i++ {
+		if _, _, err := MergeAndroidUsageDir(usageDir, nil, playtimePath, GamesDir); err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+	}
+
+	store, err := LoadAndroidPlaytimeStore(playtimePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Daily["2026-12-13"]["pokemon-tcg-pocket"]; got != 55 {
+		t.Fatalf("daily minutes = %d, want 55 (20+35, ignoring legacy)", got)
+	}
+}
