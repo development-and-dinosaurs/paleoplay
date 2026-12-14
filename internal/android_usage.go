@@ -15,6 +15,7 @@ import (
 type DailyUsageExport struct {
 	SchemaVersion int              `json:"schemaVersion"`
 	Date          string           `json:"date"`
+	DeviceID      string           `json:"deviceId,omitempty"`
 	Timezone      string           `json:"timezone"`
 	ExportedAt    string           `json:"exportedAt"`
 	Games         []GameUsageEntry `json:"games"`
@@ -262,37 +263,78 @@ func MergeAndroidUsageDir(
 		return res
 	}
 
-	touched := make(map[string]bool)
+	// Group exports by date so we can sum across distinct devices for the same
+	// (date, game) while remaining idempotent. If a date has any device-tagged
+	// exports, ignore legacy un-tagged exports for that date to prevent double
+	// counting during migration from v0.4.1 -> v0.4.2.
+	byDate := make(map[string][]DailyUsageExport)
 	for _, exp := range exports {
-		daysProcessed++
-		for _, g := range exp.Games {
-			if g.Minutes <= 0 || g.PackageName == "" {
+		byDate[exp.Date] = append(byDate[exp.Date], exp)
+	}
+	dates := make([]string, 0, len(byDate))
+	for d := range byDate {
+		dates = append(dates, d)
+	}
+	sort.Strings(dates)
+
+	touched := make(map[string]bool)
+	for _, date := range dates {
+		dayExports := byDate[date]
+		hasDeviceTagged := false
+		for _, exp := range dayExports {
+			if exp.DeviceID != "" {
+				hasDeviceTagged = true
+				break
+			}
+		}
+
+		// Keep latest export per deviceId for this date.
+		latestByDevice := make(map[string]DailyUsageExport)
+		for _, exp := range dayExports {
+			if hasDeviceTagged && exp.DeviceID == "" {
 				continue
 			}
-			res := resolvePkg(g)
-			if res.ignored || res.slug == "" {
-				continue
+			key := exp.DeviceID
+			if prev, ok := latestByDevice[key]; !ok || exp.ExportedAt >= prev.ExportedAt {
+				latestByDevice[key] = exp
 			}
+		}
 
-			if ptStore.Daily[exp.Date] == nil {
-				ptStore.Daily[exp.Date] = make(map[string]int)
-			}
-			if g.Minutes > ptStore.Daily[exp.Date][res.slug] {
-				ptStore.Daily[exp.Date][res.slug] = g.Minutes
-			}
+		daySumBySlug := make(map[string]int)
+		for _, exp := range latestByDevice {
+			daysProcessed++
+			for _, g := range exp.Games {
+				if g.Minutes <= 0 || g.PackageName == "" {
+					continue
+				}
+				res := resolvePkg(g)
+				if res.ignored || res.slug == "" {
+					continue
+				}
+				daySumBySlug[res.slug] += g.Minutes
 
-			meta := ptStore.ByGame[res.slug]
-			if meta.Name == "" {
-				meta.Name = res.name
+				meta := ptStore.ByGame[res.slug]
+				if meta.Name == "" {
+					meta.Name = res.name
+				}
+				if meta.PackageName == "" {
+					meta.PackageName = g.PackageName
+				}
+				if meta.IgdbId == "" && res.igdbID != "" {
+					meta.IgdbId = res.igdbID
+				}
+				ptStore.ByGame[res.slug] = meta
+				touched[res.slug] = true
 			}
-			if meta.PackageName == "" {
-				meta.PackageName = g.PackageName
+		}
+
+		if ptStore.Daily[date] == nil {
+			ptStore.Daily[date] = make(map[string]int)
+		}
+		for slug, mins := range daySumBySlug {
+			if mins > ptStore.Daily[date][slug] {
+				ptStore.Daily[date][slug] = mins
 			}
-			if meta.IgdbId == "" && res.igdbID != "" {
-				meta.IgdbId = res.igdbID
-			}
-			ptStore.ByGame[res.slug] = meta
-			touched[res.slug] = true
 		}
 	}
 
