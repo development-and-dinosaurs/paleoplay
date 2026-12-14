@@ -28,20 +28,20 @@ func ResetCoverCache() {
 }
 
 // coverCandidateURLs returns vertical box-art URLs in preference order:
-// Steam's 600x900 library portrait first, then IGDB's cover art.
+// IGDB's 3:4 cover art first, then Steam's 600x900 library portrait as fallback.
 func coverCandidateURLs(steamID, igdbCoverImageID string) []string {
 	var urls []string
+	if igdbCoverImageID != "" {
+		urls = append(urls,
+			fmt.Sprintf("%s/t_cover_big_2x/%s.jpg", igdbCoverBaseURL, igdbCoverImageID),
+			fmt.Sprintf("%s/t_cover_big/%s.jpg", igdbCoverBaseURL, igdbCoverImageID),
+		)
+	}
 	if steamID != "" {
 		urls = append(urls,
 			fmt.Sprintf("%s/%s/library_600x900_2x.jpg", steamCoverBaseURL, steamID),
 			fmt.Sprintf("%s/%s/library_600x900.jpg", steamCoverBaseURL, steamID),
 			fmt.Sprintf("%s/%s/library_capsule.jpg", steamCoverBaseURL, steamID),
-		)
-	}
-	if igdbCoverImageID != "" {
-		urls = append(urls,
-			fmt.Sprintf("%s/t_cover_big_2x/%s.jpg", igdbCoverBaseURL, igdbCoverImageID),
-			fmt.Sprintf("%s/t_cover_big/%s.jpg", igdbCoverBaseURL, igdbCoverImageID),
 		)
 	}
 	return urls
