@@ -82,6 +82,35 @@ func TestSyncPlaytimeBaselineAndDailyDeltas(t *testing.T) {
 	if portal2.Minutes != 60 || portal2.DeckMinutes != 60 {
 		t.Fatalf("Portal 2 delta = %+v, want {Minutes:60 DeckMinutes:60}", portal2)
 	}
+
+	// Fourth run on 2027-01-01 02:37 UTC (morning cron) for a session played
+	// 2026-12-31 23:00 UTC: must land in playtime-2026.json under 2026-12-31.
+	newYearCron := time.Date(2027, 1, 1, 2, 37, 0, 0, time.UTC)
+	nyeSession := time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)
+	fourth := []OwnedGame{
+		{AppID: 105600, Name: "Terraria", PlaytimeForever: 1101, PlaytimeDeck: 230, LastPlayed: nyeSession.Unix()},
+	}
+	_, dGames, dMin, err = SyncPlaytime(snapshot, fourth, newYearCron)
+	if err != nil {
+		t.Fatalf("fourth SyncPlaytime error: %v", err)
+	}
+	if dGames != 1 || dMin != 41 {
+		t.Fatalf("fourth run deltas = (%d, %d), want (1, 41)", dGames, dMin)
+	}
+	raw2026, err := os.ReadFile(yearPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log2026 map[string]map[string]PlaytimeDelta
+	if err := json.Unmarshal(raw2026, &log2026); err != nil {
+		t.Fatal(err)
+	}
+	if log2026["2026-12-31"]["105600"].Minutes != 41 {
+		t.Fatalf("expected NYE session under 2026-12-31, got %+v", log2026["2026-12-31"])
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "data", "playtime-2027.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected no playtime-2027.json to be created for 2026-12-31 session")
+	}
 }
 
 func TestSyncAchievementsIncrementalAndPerfected(t *testing.T) {
