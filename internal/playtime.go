@@ -105,7 +105,11 @@ func SyncPlaytime(snapshotPath string, games []OwnedGame, date time.Time) (writt
 	}
 
 	if hadPrev {
-		dayDeltas := make(map[string]PlaytimeDelta)
+		utc := date.UTC()
+		// Group deltas by target year -> dayKey -> appID so sessions played the
+		// previous evening (before the morning cron runs) land on the day they
+		// were actually played, even across a Dec 31 -> Jan 1 year boundary.
+		byYearDay := make(map[int]map[string]map[string]PlaytimeDelta)
 		for _, g := range games {
 			if g.PlaytimeForever <= 0 {
 				continue
@@ -122,7 +126,7 @@ func SyncPlaytime(snapshotPath string, games []OwnedGame, date time.Time) (writt
 				}
 				if g.LastPlayed > 0 {
 					lastDay := time.Unix(g.LastPlayed, 0).UTC().Format("2006-01-02")
-					prevDay := date.UTC().AddDate(0, 0, -1).Format("2006-01-02")
+					prevDay := utc.AddDate(0, 0, -1).Format("2006-01-02")
 					if lastDay < prevDay {
 						continue
 					}
@@ -137,7 +141,24 @@ func SyncPlaytime(snapshotPath string, games []OwnedGame, date time.Time) (writt
 				dDeck = 0
 			}
 			if dMin > 0 || dDeck > 0 {
-				dayDeltas[id] = PlaytimeDelta{
+				target := utc
+				if g.LastPlayed > 0 {
+					lp := time.Unix(g.LastPlayed, 0).UTC()
+					// Use Steam's lastPlayed timestamp when it isn't in the future and
+					// isn't older than 7 days (guards against stale timestamps on offline syncs).
+					if !lp.After(utc) && !lp.Before(utc.AddDate(0, 0, -7)) {
+						target = lp
+					}
+				}
+				yr := target.Year()
+				dayKey := target.Format("2006-01-02")
+				if byYearDay[yr] == nil {
+					byYearDay[yr] = make(map[string]map[string]PlaytimeDelta)
+				}
+				if byYearDay[yr][dayKey] == nil {
+					byYearDay[yr][dayKey] = make(map[string]PlaytimeDelta)
+				}
+				byYearDay[yr][dayKey][id] = PlaytimeDelta{
 					Minutes:     dMin,
 					DeckMinutes: dDeck,
 				}
@@ -146,10 +167,8 @@ func SyncPlaytime(snapshotPath string, games []OwnedGame, date time.Time) (writt
 			}
 		}
 
-		if len(dayDeltas) > 0 {
-			utc := date.UTC()
-			dayKey := utc.Format("2006-01-02")
-			yearPath := filepath.Join(filepath.Dir(snapshotPath), fmt.Sprintf("playtime-%d.json", utc.Year()))
+		for yr, days := range byYearDay {
+			yearPath := filepath.Join(filepath.Dir(snapshotPath), fmt.Sprintf("playtime-%d.json", yr))
 
 			yearLog := make(map[string]map[string]PlaytimeDelta)
 			if raw, readErr := os.ReadFile(yearPath); readErr == nil {
@@ -160,14 +179,16 @@ func SyncPlaytime(snapshotPath string, games []OwnedGame, date time.Time) (writt
 				return 0, 0, 0, fmt.Errorf("could not read %s: %w", yearPath, readErr)
 			}
 
-			if yearLog[dayKey] == nil {
-				yearLog[dayKey] = make(map[string]PlaytimeDelta)
-			}
-			for id, d := range dayDeltas {
-				cur := yearLog[dayKey][id]
-				cur.Minutes += d.Minutes
-				cur.DeckMinutes += d.DeckMinutes
-				yearLog[dayKey][id] = cur
+			for dayKey, dayDeltas := range days {
+				if yearLog[dayKey] == nil {
+					yearLog[dayKey] = make(map[string]PlaytimeDelta)
+				}
+				for id, d := range dayDeltas {
+					cur := yearLog[dayKey][id]
+					cur.Minutes += d.Minutes
+					cur.DeckMinutes += d.DeckMinutes
+					yearLog[dayKey][id] = cur
+				}
 			}
 			if err := writeJSONFile(yearPath, yearLog); err != nil {
 				return 0, 0, 0, err
