@@ -434,40 +434,103 @@ func BuildAndroidTakeoutOutputs(
 
 // MergeAndroidTakeoutIntoGames upserts Google Play Games playtime and achievements
 // into data/games/<slug>.json so every Android game from Takeout has a game record.
+// Existing games are matched by slug, Android package ID, or IGDB ID (including
+// via IGDB lookup for new titles) so alternate Play Games display names such as
+// "Pokémon TCG Pocket" merge into "Pokémon Trading Card Game Pocket" instead of
+// creating duplicates. Hidden games are skipped.
 func MergeAndroidTakeoutIntoGames(dir string, ptStore AndroidPlaytimeStore, achStore map[string]AndroidGameAchievements) (int, error) {
-	slugs := make(map[string]bool, len(ptStore.ByGame)+len(achStore))
-	for s := range ptStore.ByGame {
-		slugs[s] = true
+	existing, err := LoadAllGames(dir)
+	if err != nil {
+		return 0, err
 	}
-	for s := range achStore {
-		slugs[s] = true
+	bySlug := make(map[string]GameFile, len(existing))
+	byAndroid := make(map[string]string, len(existing))
+	byIGDB := make(map[string]string, len(existing))
+	for _, g := range existing {
+		if g.Slug == "" {
+			continue
+		}
+		bySlug[g.Slug] = g
+		if g.IDs.Android != "" {
+			byAndroid[g.IDs.Android] = g.Slug
+		}
+		if g.IDs.IGDB != "" {
+			byIGDB[g.IDs.IGDB] = g.Slug
+		}
 	}
 
+	slugSet := make(map[string]bool, len(ptStore.ByGame)+len(achStore))
+	for s := range ptStore.ByGame {
+		slugSet[s] = true
+	}
+	for s := range achStore {
+		slugSet[s] = true
+	}
+	slugs := make([]string, 0, len(slugSet))
+	for s := range slugSet {
+		slugs = append(slugs, s)
+	}
+	sort.Strings(slugs)
+
 	updated := 0
-	for slug := range slugs {
-		path := filepath.Join(dir, slug+".json")
-		g, err := ReadGameFile(path)
+	for _, slug := range slugs {
+		pt, hasPT := ptStore.ByGame[slug]
+		ach, hasAch := achStore[slug]
+
+		name := pt.Name
+		if name == "" {
+			name = ach.Name
+		}
+		cleanName := strings.ReplaceAll(name, ":s ", "'s ")
+
+		// Resolve against existing library by slug, Android package ID, or IGDB ID.
+		targetSlug := ""
+		if _, ok := bySlug[slug]; ok {
+			targetSlug = slug
+		} else if hasPT && pt.PackageName != "" {
+			if s, ok := byAndroid[pt.PackageName]; ok {
+				targetSlug = s
+			}
+		}
+		if targetSlug == "" && hasPT && pt.IgdbId != "" {
+			if s, ok := byIGDB[pt.IgdbId]; ok {
+				targetSlug = s
+			}
+		}
+
+		var lookedUpIGDB *IGDBGame
+		if targetSlug == "" && IGDBConfigured() && cleanName != "" {
+			if ig, igErr := GetIGDBGame(cleanName); igErr == nil {
+				lookedUpIGDB = &ig
+				if ig.ID > 0 {
+					if s, ok := byIGDB[strconv.Itoa(ig.ID)]; ok {
+						targetSlug = s
+					}
+				}
+			}
+		}
+
+		var g GameFile
 		isNew := false
-		if err != nil {
-			if !errors.Is(err, os.ErrNotExist) {
+		if targetSlug != "" {
+			g = bySlug[targetSlug]
+			if g.Hidden {
 				continue
 			}
-			isNew = true
-			name := ptStore.ByGame[slug].Name
-			if name == "" {
-				name = achStore[slug].Name
+			if !slices.Contains(g.Platforms, "Android") {
+				g.Platforms = append(g.Platforms, "Android")
 			}
+		} else {
+			isNew = true
 			g = GameFile{
 				Slug:      slug,
-				Name:      strings.ReplaceAll(name, ":s ", "'s "),
+				Name:      cleanName,
 				Platforms: []string{"Android"},
 				Paleoplay: PaleoplayVersion,
 			}
-		} else if !slices.Contains(g.Platforms, "Android") {
-			g.Platforms = append(g.Platforms, "Android")
 		}
 
-		if pt, ok := ptStore.ByGame[slug]; ok {
+		if hasPT {
 			if pt.IgdbId != "" && g.IDs.IGDB == "" {
 				g.IDs.IGDB = pt.IgdbId
 			}
@@ -498,7 +561,7 @@ func MergeAndroidTakeoutIntoGames(dir string, ptStore AndroidPlaytimeStore, achS
 			}
 		}
 
-		if ach, ok := achStore[slug]; ok && len(ach.Unlocked) > 0 {
+		if hasAch && len(ach.Unlocked) > 0 {
 			for _, u := range ach.Unlocked {
 				if u.UnlockTime <= 0 {
 					continue
@@ -527,39 +590,47 @@ func MergeAndroidTakeoutIntoGames(dir string, ptStore AndroidPlaytimeStore, achS
 			}
 		}
 
-		if isNew && IGDBConfigured() && g.IDs.IGDB == "" {
-			if ig, igErr := GetIGDBGame(g.Name); igErr == nil {
+		if isNew && g.IDs.IGDB == "" && lookedUpIGDB != nil {
+			ig := *lookedUpIGDB
+			if ig.ID > 0 {
 				g.IDs.IGDB = strconv.Itoa(ig.ID)
-				if ig.Slug != "" {
-					g.IDs.IGDBSlug = ig.Slug
-				}
-				if len(ig.Genres) > 0 {
-					g.Genres = ig.Genres
-				}
-				if len(ig.Developers) > 0 {
-					g.Developers = ig.Developers
-				}
-				if len(ig.Publishers) > 0 {
-					g.Publishers = ig.Publishers
-				}
-				if len(ig.Franchises) > 0 {
-					g.Franchises = ig.Franchises
-				} else if ig.Franchise != "" {
-					g.Franchises = []string{ig.Franchise}
-				}
-				if len(ig.Tags) > 0 {
-					g.Tags = ig.Tags
-				}
-				if ig.ReleaseYear > 0 {
-					g.ReleaseYear = ig.ReleaseYear
-				}
-				if cover, cErr := EnsureCover(g.Name, "", ig.CoverImageID); cErr == nil {
-					g.Cover = cover
-				}
+			}
+			if ig.Slug != "" {
+				g.IDs.IGDBSlug = ig.Slug
+			}
+			if len(ig.Genres) > 0 {
+				g.Genres = ig.Genres
+			}
+			if len(ig.Developers) > 0 {
+				g.Developers = normalizeCompanyList(ig.Developers)
+			}
+			if len(ig.Publishers) > 0 {
+				g.Publishers = normalizeCompanyList(ig.Publishers)
+			}
+			if len(ig.Franchises) > 0 {
+				g.Franchises = ig.Franchises
+			} else if ig.Franchise != "" {
+				g.Franchises = []string{ig.Franchise}
+			}
+			if len(ig.Tags) > 0 {
+				g.Tags = ig.Tags
+			}
+			if ig.ReleaseYear > 0 {
+				g.ReleaseYear = ig.ReleaseYear
+			}
+			if cover, cErr := EnsureCover(g.Name, "", ig.CoverImageID); cErr == nil {
+				g.Cover = cover
 			}
 		}
 
 		if err := WriteGameFile(g); err == nil {
+			bySlug[g.Slug] = g
+			if g.IDs.Android != "" {
+				byAndroid[g.IDs.Android] = g.Slug
+			}
+			if g.IDs.IGDB != "" {
+				byIGDB[g.IDs.IGDB] = g.Slug
+			}
 			updated++
 		}
 	}
