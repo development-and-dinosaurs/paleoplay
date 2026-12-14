@@ -125,13 +125,23 @@ func extractPackageFromSuffix(suffix string) (rawPkg string, dottedPkg string) {
 			continue
 		}
 		// Short activity class name starts with uppercase (e.g. UnityPlayerActivity, MainActivity).
+		// Keep uppercase package segments like "DD" or "FFVIIEC" when another uppercase
+		// activity or reverse-DNS activity prefix follows them.
 		if startsWithUpper(tok) {
-			end = i
-			break
+			nextIsActivity := i+1 < len(tokens) && (startsWithUpper(tokens[i+1]) || reverseDNSRoots[strings.ToLower(tokens[i+1])])
+			if !nextIsActivity {
+				end = i
+				break
+			}
 		}
 		// Fully-qualified activity class starts with a second reverse-DNS root
 		// (e.g. com_tencent_mhadv_com_unity3d_player_UnityPlayerActivity).
-		if i >= 2 && i < len(tokens)-1 && reverseDNSRoots[strings.ToLower(tok)] {
+		// Do not split on "_android_googleplay_" used in Square Enix package IDs.
+		lowerTok := strings.ToLower(tok)
+		if i >= 2 && i < len(tokens)-1 && reverseDNSRoots[lowerTok] {
+			if lowerTok == "android" && strings.EqualFold(tokens[i+1], "googleplay") {
+				continue
+			}
 			end = i
 			break
 		}
