@@ -322,6 +322,19 @@ func BuildAndroidTakeoutOutputs(
 		return 0, 0, 0, err
 	}
 
+	byAndroid := make(map[string]GameFile)
+	byIGDB := make(map[string]GameFile)
+	if existingGames, rErr := LoadAllGames(GamesDir); rErr == nil {
+		for _, gf := range existingGames {
+			if gf.IDs.Android != "" {
+				byAndroid[gf.IDs.Android] = gf
+			}
+			if gf.IDs.IGDB != "" {
+				byIGDB[gf.IDs.IGDB] = gf
+			}
+		}
+	}
+
 	var existingSlugs map[string]bool
 	if backfill {
 		existingSlugs, _ = ExistingGameSlugs("content/posts")
@@ -335,13 +348,43 @@ func BuildAndroidTakeoutOutputs(
 			continue
 		}
 
-		name, igdbGame, ignored := ResolveTakeoutPackage(pkg, overrides)
-		if ignored || name == "" {
+		if ov, ok := lookupAndroidOverride(overrides, pkg); ok && strings.EqualFold(ov, "ignore") {
 			continue
 		}
-		slug := GameSlug(name)
-		if slug == "" {
-			slug = GameSlug(pkg)
+
+		var name, slug, igdbID string
+		var igdbGame *IGDBGame
+
+		// Fast path: already linked in data/games/*.json by ids.android.
+		if gf, ok := byAndroid[pkg]; ok {
+			if gf.Hidden {
+				continue
+			}
+			slug = gf.Slug
+			name = gf.Name
+			igdbID = gf.IDs.IGDB
+		} else {
+			var ignored bool
+			name, igdbGame, ignored = ResolveTakeoutPackage(pkg, overrides)
+			if ignored || name == "" {
+				continue
+			}
+			if igdbGame != nil && igdbGame.ID > 0 {
+				igdbID = strconv.Itoa(igdbGame.ID)
+				if gf, ok := byIGDB[igdbID]; ok {
+					if gf.Hidden {
+						continue
+					}
+					slug = gf.Slug
+					name = gf.Name
+				}
+			}
+			if slug == "" {
+				slug = GameSlug(name)
+			}
+			if slug == "" {
+				slug = GameSlug(pkg)
+			}
 		}
 
 		dates := make([]string, 0, len(agg.byDaySec))
@@ -359,11 +402,6 @@ func BuildAndroidTakeoutOutputs(
 			}
 		}
 		sort.Strings(dates)
-
-		igdbID := ""
-		if igdbGame != nil && igdbGame.ID > 0 {
-			igdbID = strconv.Itoa(igdbGame.ID)
-		}
 
 		entry := ptStore.ByGame[slug]
 		entry.Name = name
