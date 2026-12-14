@@ -102,6 +102,11 @@ func SyncSteamLibraryToGames(dir string, owned []OwnedGame, maxNew int) (created
 				g.LastPlayed = d
 			}
 		}
+		if len(g.SteamTags) == 0 {
+			if store, storeErr := GetGameStoreDetails(appID); storeErr == nil && len(store.Tags) > 0 {
+				g.SteamTags = store.Tags
+			}
+		}
 		if err := WriteGameFile(g); err != nil {
 			return err
 		}
@@ -224,6 +229,10 @@ func SyncSteamLibraryToGames(dir string, owned []OwnedGame, maxNew int) (created
 				g.ReleaseYear = igdb.ReleaseYear
 			}
 			igdbCoverID = igdb.CoverImageID
+		}
+
+		if store, storeErr := GetGameStoreDetails(appID); storeErr == nil && len(store.Tags) > 0 {
+			g.SteamTags = store.Tags
 		}
 
 		if cover, coverErr := EnsureCover(cleanName, appID, igdbCoverID); coverErr == nil {
