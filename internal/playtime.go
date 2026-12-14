@@ -13,11 +13,19 @@ import (
 
 // OwnedGame is a single entry returned by Steam's IPlayerService/GetOwnedGames.
 type OwnedGame struct {
-	AppID           int    `json:"appid"`
-	Name            string `json:"name"`
-	PlaytimeForever int    `json:"playtime_forever"`
-	PlaytimeDeck    int    `json:"playtime_deck_forever"`
-	LastPlayed      int64  `json:"rtime_last_played"`
+	AppID                int    `json:"appid"`
+	Name                 string `json:"name"`
+	PlaytimeForever      int    `json:"playtime_forever"`
+	PlaytimeDeck         int    `json:"playtime_deck_forever"`
+	PlaytimeDisconnected int    `json:"playtime_disconnected"`
+	LastPlayed           int64  `json:"rtime_last_played"`
+}
+
+// TotalPlaytime returns combined online and offline (disconnected) Steam playtime
+// in minutes. Steam tracks offline play separately in playtime_disconnected and
+// does not include it in playtime_forever.
+func (g OwnedGame) TotalPlaytime() int {
+	return g.PlaytimeForever + g.PlaytimeDisconnected
 }
 
 type ownedGamesResponse struct {
@@ -30,10 +38,11 @@ type ownedGamesResponse struct {
 // PlaytimeEntry is the normalized per-game playtime record written to
 // data/playtime.json for consumption by the frontend.
 type PlaytimeEntry struct {
-	Name        string `json:"name"`
-	Minutes     int    `json:"minutes"`
-	DeckMinutes int    `json:"deckMinutes,omitempty"`
-	LastPlayed  int64  `json:"lastPlayed,omitempty"`
+	Name                string `json:"name"`
+	Minutes             int    `json:"minutes"`
+	DeckMinutes         int    `json:"deckMinutes,omitempty"`
+	DisconnectedMinutes int    `json:"disconnectedMinutes,omitempty"`
+	LastPlayed          int64  `json:"lastPlayed,omitempty"`
 }
 
 // PlaytimeDelta records the minutes played for a single game on a single day
@@ -71,14 +80,16 @@ func GetOwnedGames(user string) ([]OwnedGame, string, error) {
 func WritePlaytime(path string, games []OwnedGame) (int, error) {
 	entries := make(map[string]PlaytimeEntry)
 	for _, g := range games {
-		if g.PlaytimeForever <= 0 {
+		total := g.TotalPlaytime()
+		if total <= 0 {
 			continue
 		}
 		entries[strconv.Itoa(g.AppID)] = PlaytimeEntry{
-			Name:        g.Name,
-			Minutes:     g.PlaytimeForever,
-			DeckMinutes: g.PlaytimeDeck,
-			LastPlayed:  g.LastPlayed,
+			Name:                g.Name,
+			Minutes:             total,
+			DeckMinutes:         g.PlaytimeDeck,
+			DisconnectedMinutes: g.PlaytimeDisconnected,
+			LastPlayed:          g.LastPlayed,
 		}
 	}
 	if err := writeJSONFile(path, entries); err != nil {
@@ -105,13 +116,26 @@ func SyncPlaytime(snapshotPath string, games []OwnedGame, date time.Time) (writt
 	}
 
 	if hadPrev {
+		// Detect whether the previous snapshot already included disconnected
+		// playtime. On the first run migrating from an older snapshot that only
+		// tracked playtime_forever, avoid dumping historical playtime_disconnected
+		// totals onto today's daily log.
+		hadDisconnected := false
+		for _, e := range prev {
+			if e.DisconnectedMinutes > 0 {
+				hadDisconnected = true
+				break
+			}
+		}
+
 		utc := date.UTC()
 		// Group deltas by target year -> dayKey -> appID so sessions played the
 		// previous evening (before the morning cron runs) land on the day they
 		// were actually played, even across a Dec 31 -> Jan 1 year boundary.
 		byYearDay := make(map[int]map[string]map[string]PlaytimeDelta)
 		for _, g := range games {
-			if g.PlaytimeForever <= 0 {
+			total := g.TotalPlaytime()
+			if total <= 0 {
 				continue
 			}
 			id := strconv.Itoa(g.AppID)
@@ -121,7 +145,7 @@ func SyncPlaytime(snapshotPath string, games []OwnedGame, date time.Time) (writt
 				// appears in the snapshot for the first time (e.g. newly visible free
 				// or unvetted apps). Only record it as today's delta if it was actually
 				// played on or after the previous UTC day and within a single day (<=24h).
-				if g.PlaytimeForever > 1440 {
+				if total > 1440 {
 					continue
 				}
 				if g.LastPlayed > 0 {
@@ -132,7 +156,12 @@ func SyncPlaytime(snapshotPath string, games []OwnedGame, date time.Time) (writt
 					}
 				}
 			}
-			dMin := g.PlaytimeForever - old.Minutes
+			var dMin int
+			if existed && !hadDisconnected && g.PlaytimeDisconnected > 0 {
+				dMin = g.PlaytimeForever - old.Minutes
+			} else {
+				dMin = total - old.Minutes
+			}
 			dDeck := g.PlaytimeDeck - old.DeckMinutes
 			if dMin < 0 {
 				dMin = 0

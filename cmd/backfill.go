@@ -83,7 +83,7 @@ are automatically skipped.`,
 			for i := range targets {
 				if g, ok := ownedByID[targets[i].SteamID]; ok {
 					targets[i].Name = g.Name
-					targets[i].Minutes = g.PlaytimeForever
+					targets[i].Minutes = g.TotalPlaytime()
 					targets[i].LastPlayed = g.LastPlayed
 				}
 			}
@@ -96,7 +96,7 @@ are automatically skipped.`,
 				t := internal.BackfillTarget{SteamID: id}
 				if g, ok := ownedByID[id]; ok {
 					t.Name = g.Name
-					t.Minutes = g.PlaytimeForever
+					t.Minutes = g.TotalPlaytime()
 					t.LastPlayed = g.LastPlayed
 				}
 				targets = append(targets, t)
@@ -107,13 +107,14 @@ are automatically skipped.`,
 			}
 			minMinutes := int(math.Round(minHours * 60))
 			for _, g := range ownedByID {
-				if g.PlaytimeForever <= 0 || g.PlaytimeForever < minMinutes {
+				total := g.TotalPlaytime()
+				if total <= 0 || total < minMinutes {
 					continue
 				}
 				targets = append(targets, internal.BackfillTarget{
 					SteamID:    strconv.Itoa(g.AppID),
 					Name:       g.Name,
-					Minutes:    g.PlaytimeForever,
+					Minutes:    total,
 					LastPlayed: g.LastPlayed,
 				})
 			}
