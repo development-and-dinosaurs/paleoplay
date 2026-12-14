@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestEnsureCoverPrefersSteamAndReusesDiskCache(t *testing.T) {
+func TestEnsureCoverPrefersIGDBAndReusesDiskCache(t *testing.T) {
 	tmp := t.TempDir()
 	origWD, _ := os.Getwd()
 	if err := os.Chdir(tmp); err != nil {
@@ -20,7 +20,7 @@ func TestEnsureCoverPrefersSteamAndReusesDiskCache(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		if r.URL.Path == "/105600/library_600x900_2x.jpg" {
+		if r.URL.Path == "/igdb/t_cover_big_2x/co1234.jpg" {
 			w.Header().Set("Content-Type", "image/jpeg")
 			w.Write([]byte("fake-jpeg-bytes"))
 			return
@@ -62,7 +62,7 @@ func TestEnsureCoverPrefersSteamAndReusesDiskCache(t *testing.T) {
 	}
 }
 
-func TestEnsureCoverFallsBackToIGDBAndCachesMisses(t *testing.T) {
+func TestEnsureCoverFallsBackToSteamAndCachesMisses(t *testing.T) {
 	tmp := t.TempDir()
 	origWD, _ := os.Getwd()
 	if err := os.Chdir(tmp); err != nil {
@@ -73,9 +73,9 @@ func TestEnsureCoverFallsBackToIGDBAndCachesMisses(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		if r.URL.Path == "/igdb/t_cover_big_2x/co9999.jpg" {
+		if r.URL.Path == "/105600/library_600x900_2x.jpg" {
 			w.Header().Set("Content-Type", "image/jpeg")
-			w.Write([]byte("igdb-cover"))
+			w.Write([]byte("steam-cover"))
 			return
 		}
 		http.NotFound(w, r)
@@ -91,11 +91,11 @@ func TestEnsureCoverFallsBackToIGDBAndCachesMisses(t *testing.T) {
 	}()
 	ResetCoverCache()
 
-	rel, err := EnsureCover("Monster Hunter Now", "", "co9999")
+	rel, err := EnsureCover("Terraria", "105600", "")
 	if err != nil {
-		t.Fatalf("EnsureCover IGDB fallback error: %v", err)
+		t.Fatalf("EnsureCover Steam fallback error: %v", err)
 	}
-	if rel != "images/covers/monster-hunter-now.jpg" {
+	if rel != "images/covers/terraria.jpg" {
 		t.Fatalf("rel = %q", rel)
 	}
 
