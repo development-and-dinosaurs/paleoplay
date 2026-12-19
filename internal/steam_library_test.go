@@ -148,3 +148,70 @@ func TestSyncSteamLibraryToGames(t *testing.T) {
 		t.Fatalf("FirstPlayed = %q, want 2025-03-10 from achievement unlock", scratch2.FirstPlayed)
 	}
 }
+
+// A re-release sharing the original's title must not steal the existing game's
+// Steam link (and vice versa via the store-name recheck), or the two apps swap
+// the link back and forth on every sync.
+func TestSyncSteamLibraryToGamesKeepsExistingSteamLink(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		appID := r.URL.Query().Get("appids")
+		switch appID {
+		case "39140":
+			// Library lists "(2013)" but the store still calls it "FINAL FANTASY VII".
+			w.Write([]byte(`{"39140":{"success":true,"data":{"type":"game","name":"FINAL FANTASY VII"}}}`))
+		default:
+			w.Write([]byte(`{"` + appID + `":{"success":false}}`))
+		}
+	}))
+	defer srv.Close()
+
+	origStore, origAPI, origInterval, origCover := steamStoreBaseURL, steamApiBaseURL, minRequestInterval, steamCoverBaseURL
+	steamStoreBaseURL, steamApiBaseURL, minRequestInterval, steamCoverBaseURL = srv.URL, srv.URL+"/", 0, srv.URL
+	defer func() {
+		steamStoreBaseURL, steamApiBaseURL, minRequestInterval, steamCoverBaseURL = origStore, origAPI, origInterval, origCover
+		ResetCoverCache()
+	}()
+	ResetCoverCache()
+
+	tmp := t.TempDir()
+	origWD, _ := os.Getwd()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(origWD)
+
+	path := filepath.Join(GamesDir, "final-fantasy-vii.json")
+	owned := []OwnedGame{
+		{AppID: 39140, Name: "FINAL FANTASY VII (2013)", PlaytimeForever: 5699, LastPlayed: 1786988904},
+		{AppID: 3837340, Name: "FINAL FANTASY VII", PlaytimeForever: 1, LastPlayed: 1796625162},
+	}
+
+	for _, tc := range []struct{ linked string }{
+		{linked: "39140"},   // direct slug match by the re-release
+		{linked: "3837340"}, // store-name recheck by the original
+	} {
+		if err := WriteGameFile(GameFile{
+			Slug:      "final-fantasy-vii",
+			Name:      "FINAL FANTASY VII",
+			IDs:       GameIDs{Steam: tc.linked},
+			Platforms: []string{"Steam"},
+			Playtime:  &GamePlaytime{Minutes: 7, ByPlatform: map[string]int{"Steam": 7}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for run := 0; run < 2; run++ {
+			if _, merged, _, err := SyncSteamLibraryToGames(GamesDir, owned, 0); err != nil {
+				t.Fatalf("linked=%s run %d: %v", tc.linked, run, err)
+			} else if merged != 0 {
+				t.Fatalf("linked=%s run %d: merged=%d, want 0", tc.linked, run, merged)
+			}
+			g, err := ReadGameFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if g.IDs.Steam != tc.linked || g.Playtime.ByPlatform["Steam"] != 7 {
+				t.Fatalf("linked=%s run %d: got steam=%s playtime=%+v, want link and playtime unchanged", tc.linked, run, g.IDs.Steam, g.Playtime)
+			}
+		}
+	}
+}
