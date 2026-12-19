@@ -130,7 +130,7 @@ func SyncSteamLibraryToGames(dir string, owned []OwnedGame, maxNew int) (created
 		}
 
 		if g, ok := bySlug[slug]; ok {
-			if g.Hidden {
+			if g.Hidden || linkedToOtherSteamApp(g, appID, o.Name) {
 				skipped++
 				continue
 			}
@@ -167,7 +167,7 @@ func SyncSteamLibraryToGames(dir string, owned []OwnedGame, maxNew int) (created
 		}
 		// Re-check slug in case Steam store's canonical name matched an existing game.
 		if g, ok := bySlug[slug]; ok {
-			if g.Hidden {
+			if g.Hidden || linkedToOtherSteamApp(g, appID, o.Name) {
 				skipped++
 				continue
 			}
@@ -249,4 +249,18 @@ func SyncSteamLibraryToGames(dir string, owned []OwnedGame, maxNew int) (created
 	}
 
 	return created, merged, skipped, nil
+}
+
+// linkedToOtherSteamApp reports whether g is already linked to a different
+// Steam app. Steam sometimes ships a re-release under the original title and
+// renames the original (e.g. "FINAL FANTASY VII" vs "FINAL FANTASY VII (2013)"),
+// so two owned apps can resolve to the same slug. Relinking would swap the
+// game's Steam ID, playtime and achievements on every sync, so the existing
+// link wins and the other app is skipped.
+func linkedToOtherSteamApp(g GameFile, appID, appName string) bool {
+	if g.IDs.Steam == "" || g.IDs.Steam == appID {
+		return false
+	}
+	fmt.Printf("  Skipping Steam app %s (%s): %s is already linked to Steam app %s\n", appID, appName, GameFilePath(g.Slug), g.IDs.Steam)
+	return true
 }
