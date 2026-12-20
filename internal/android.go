@@ -66,13 +66,8 @@ func ParseAndroidFilename(filename string, parentDir string) (date time.Time, ra
 		return time.Time{}, "", "", false
 	}
 
-	base := strings.TrimSuffix(filename, filepath.Ext(filename))
-	var m []string
-	if match := androidCompactRe.FindStringSubmatch(base); match != nil {
-		m = match
-	} else if match := androidDashedRe.FindStringSubmatch(base); match != nil {
-		m = match
-	} else {
+	m := matchAndroidFilename(filename)
+	if m == nil {
 		return time.Time{}, "", "", false
 	}
 
@@ -94,6 +89,24 @@ func ParseAndroidFilename(filename string, parentDir string) (date time.Time, ra
 		return time.Time{}, "", "", false
 	}
 	return parsedDate, rawPkg, dottedPkg, true
+}
+
+// matchAndroidFilename returns the screenshot filename regex submatches, or nil.
+// Index 7 holds the app suffix (may be empty).
+func matchAndroidFilename(filename string) []string {
+	base := strings.TrimSuffix(filename, filepath.Ext(filename))
+	if m := androidCompactRe.FindStringSubmatch(base); m != nil {
+		return m
+	}
+	return androidDashedRe.FindStringSubmatch(base)
+}
+
+// androidFilenameSuffix returns the app suffix of a screenshot filename, if any.
+func androidFilenameSuffix(filename string) string {
+	if m := matchAndroidFilename(filename); m != nil {
+		return strings.TrimSpace(m[7])
+	}
+	return ""
 }
 
 // extractPackageFromSuffix separates <package> from a trailing <activity> in
@@ -180,17 +193,47 @@ func LoadAndroidOverrides(path string) (map[string]string, error) {
 	return overrides, nil
 }
 
-// lookupOverride checks the overrides map by raw package name first, then dotted package name.
-func lookupOverride(overrides map[string]string, rawPkg, dottedPkg string) (string, bool) {
-	if v, ok := overrides[rawPkg]; ok {
-		return strings.TrimSpace(v), true
-	}
-	if dottedPkg != "" {
-		if v, ok := overrides[dottedPkg]; ok {
-			return strings.TrimSpace(v), true
+// lookupOverride finds the override for a screenshot. Screenshot filenames turn
+// every "." in a package ID into "_", so keys are compared with dots and
+// underscores treated alike: "com.square_enix.android_googleplay.DD" matches
+// "com_square_enix_android_googleplay_DD". A key also matches when it is a prefix
+// of the filename's app suffix followed by an activity name, which recovers
+// package segments the parser dropped. The longest matching key wins.
+func lookupOverride(overrides map[string]string, suffix, rawPkg string) (string, bool) {
+	normRaw := normalizePackageSeparators(rawPkg)
+	normSuffix := normalizePackageSeparators(suffix)
+	bestKey := ""
+	for key := range overrides {
+		nk := normalizePackageSeparators(key)
+		if nk == "" {
+			continue
+		}
+		matched := nk == normRaw || nk == normSuffix
+		if !matched && strings.HasPrefix(normSuffix, nk+"_") {
+			matched = looksLikeActivity(normSuffix[len(nk)+1:])
+		}
+		if !matched {
+			continue
+		}
+		if len(key) > len(bestKey) || (len(key) == len(bestKey) && key < bestKey) {
+			bestKey = key
 		}
 	}
-	return "", false
+	if bestKey == "" {
+		return "", false
+	}
+	return strings.TrimSpace(overrides[bestKey]), true
+}
+
+func normalizePackageSeparators(s string) string {
+	return strings.ReplaceAll(strings.TrimSpace(s), ".", "_")
+}
+
+// looksLikeActivity reports whether an underscore-separated tail starts like an
+// Android activity name: an uppercase class name or a reverse-DNS root.
+func looksLikeActivity(tail string) bool {
+	first, _, _ := strings.Cut(tail, "_")
+	return startsWithUpper(first) || reverseDNSRoots[strings.ToLower(first)]
 }
 
 var playStoreCache = make(map[string]string)
@@ -308,7 +351,7 @@ func ScanAndroidDir(dir string, state []string, overrides map[string]string) (sc
 		}
 
 		query := ""
-		if override, hasOverride := lookupOverride(overrides, rawPkg, dottedPkg); hasOverride {
+		if override, hasOverride := lookupOverride(overrides, androidFilenameSuffix(d.Name()), rawPkg); hasOverride {
 			if strings.EqualFold(override, "ignore") {
 				fmt.Printf("Ignoring %s (matched override for %s)\n", rel, rawPkg)
 				ignored = append(ignored, stateKey)
