@@ -206,3 +206,59 @@ func TestScanAndGroupAndroidDir(t *testing.T) {
 		t.Fatalf("group[1] = %+v", groups[1])
 	}
 }
+
+func TestScanAndroidDirMatchesMixedSeparatorOverrides(t *testing.T) {
+	dir := t.TempDir()
+	files := []string{
+		"Screenshot_20261212_134844_com_square_enix_android_googleplay_DD_OriginUnityPlayer.jpg",
+		"Screenshot_20261212_205601_com_square_enix_android_googleplay_DD.png",
+		"Screenshot_20261213_090000_com_square_enix_android_googleplay_ff7ecww_UnityPlayerActivity.jpg",
+		"Screenshot_20261213_100000_com_foo_bar_MainActivity.png",
+	}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("img"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	overrides := map[string]string{
+		"com.square_enix.android_googleplay.DD":      "Dissidia Duellum: Final Fantasy",
+		"com.square_enix.android_googleplay.ff7ecww": "FINAL FANTASY VII EVER CRISIS",
+		// A shorter package must not capture a longer one whose next segment is lowercase.
+		"com.foo": "Wrong Game",
+	}
+
+	screenshots, ignored, err := ScanAndroidDir(dir, nil, overrides)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ignored) != 0 {
+		t.Fatalf("ignored = %v", ignored)
+	}
+	want := map[string]string{
+		files[0]: "Dissidia Duellum: Final Fantasy",
+		files[1]: "Dissidia Duellum: Final Fantasy",
+		files[2]: "FINAL FANTASY VII EVER CRISIS",
+		files[3]: "",
+	}
+	if len(screenshots) != len(want) {
+		t.Fatalf("got %d screenshots, want %d", len(screenshots), len(want))
+	}
+	for _, s := range screenshots {
+		name := filepath.Base(s.FilePath)
+		if s.Query != want[name] {
+			t.Errorf("%s: Query = %q, want %q", name, s.Query, want[name])
+		}
+	}
+}
+
+func TestLookupOverridePrefersLongestKey(t *testing.T) {
+	overrides := map[string]string{
+		"com_square_enix_android_googleplay":    "Generic Square Enix",
+		"com.square_enix.android_googleplay.DD": "Dissidia Duellum: Final Fantasy",
+	}
+	got, ok := lookupOverride(overrides, "com_square_enix_android_googleplay_DD",
+		"com_square_enix_android_googleplay")
+	if !ok || got != "Dissidia Duellum: Final Fantasy" {
+		t.Fatalf("lookupOverride = %q, %v", got, ok)
+	}
+}
