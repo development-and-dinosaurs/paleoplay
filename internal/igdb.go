@@ -20,7 +20,7 @@ const (
 	igdbAndroidPlatformID   = 34
 	igdbPCPlatformID        = 6
 	igdbSteamExternalSource = 1
-	igdbFields              = "fields name,slug,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,collections.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,cover.image_id,first_release_date,version_parent,parent_game;"
+	igdbFields              = "fields name,slug,platforms,genres.name,themes.name,game_modes.name,player_perspectives.name,franchise.name,franchises.name,collections.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,cover.image_id,first_release_date,version_parent,parent_game,game_type;"
 )
 
 var (
@@ -87,6 +87,7 @@ type igdbGameResponse struct {
 	Franchise          *igdbNamed            `json:"franchise"`
 	Franchises         []igdbNamed           `json:"franchises"`
 	Collections        []igdbNamed           `json:"collections"`
+	GameType           int                   `json:"game_type"`
 	InvolvedCompanies  []igdbInvolvedCompany `json:"involved_companies"`
 	Cover              *igdbCover            `json:"cover"`
 	FirstReleaseDate   int64                 `json:"first_release_date"`
@@ -292,6 +293,11 @@ func GetIGDBGameBySteamID(steamID, fallbackName string) (IGDBGame, error) {
 		if err := queryIGDB(igdbGamesURL, q, &results); err != nil {
 			return IGDBGame{}, fmt.Errorf("IGDB fallback search for %q: %w", fallbackName, err)
 		}
+		// IGDB has no Steam mapping for this app, so the search is only a
+		// guess: keep results whose name matches exactly (ignoring case and
+		// punctuation) rather than adopting the top hit ("Blender" was
+		// matched to "Blender Bros").
+		results = keepExactNameMatches(results, fallbackName)
 	}
 
 	if len(results) == 0 {
@@ -304,6 +310,18 @@ func GetIGDBGameBySteamID(steamID, fallbackName string) (IGDBGame, error) {
 	game := enrichFromIGDBParent(chosen, normalizeIGDBGame(chosen))
 	igdbCache[cacheKey] = game
 	return game, nil
+}
+
+// keepExactNameMatches returns the results whose name has the same slug as name.
+func keepExactNameMatches(results []igdbGameResponse, name string) []igdbGameResponse {
+	want := GameSlug(name)
+	var out []igdbGameResponse
+	for _, r := range results {
+		if GameSlug(r.Name) == want {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // pickBestPlatformMatch prefers games that match the search name and list the
@@ -396,18 +414,6 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 		}
 	}
 
-	appendUniqueFold := func(list []string, name string) []string {
-		if name == "" {
-			return list
-		}
-		for _, existing := range list {
-			if strings.EqualFold(existing, name) {
-				return list
-			}
-		}
-		return append(list, name)
-	}
-
 	var franchises []string
 	if r.Franchise != nil {
 		franchises = appendUniqueFold(franchises, r.Franchise.Name)
@@ -421,7 +427,10 @@ func normalizeIGDBGame(r igdbGameResponse) IGDBGame {
 	// stay intact, and collapse larger crossover dumps to the single primary
 	// `franchise` or IGDB `collections` (game series).
 	const maxCrossoverFranchises = 3
-	if len(franchises) > maxCrossoverFranchises {
+	const igdbGameTypeBundle = 3
+	// Bundles (compilations such as a Mega Drive collection) genuinely
+	// contain every franchise IGDB lists, so the crossover cap doesn't apply.
+	if len(franchises) > maxCrossoverFranchises && r.GameType != igdbGameTypeBundle {
 		franchises = nil
 		if r.Franchise != nil && r.Franchise.Name != "" {
 			franchises = []string{r.Franchise.Name}
@@ -509,6 +518,21 @@ func mergeIGDBFallback(base, fallback IGDBGame) IGDBGame {
 // record from its version_parent (first) or parent_game before callers fall
 // back to Steam.
 func enrichFromIGDBParent(chosen igdbGameResponse, game IGDBGame) IGDBGame {
+	// An edition (remaster, definitive/GOTY edition) is the same game as its
+	// version parent, so it belongs to the same franchises and series even
+	// when IGDB only lists the parent in them (e.g. Warriors Orochi 3
+	// Ultimate - Definitive Edition is missing from the "Warriors Orochi"
+	// collection that holds Warriors Orochi 3 Ultimate).
+	if chosen.VersionParent != 0 && chosen.VersionParent != chosen.ID {
+		if parentGame, ok := fetchIGDBParent(chosen.VersionParent); ok {
+			for _, fr := range parentGame.Franchises {
+				game.Franchises = appendUniqueFold(game.Franchises, fr)
+			}
+			if game.Franchise == "" && len(game.Franchises) > 0 {
+				game.Franchise = game.Franchises[0]
+			}
+		}
+	}
 	if !needsIGDBFallback(game) {
 		return game
 	}
@@ -519,16 +543,9 @@ func enrichFromIGDBParent(chosen igdbGameResponse, game IGDBGame) IGDBGame {
 		}
 		seen = append(seen, parentID)
 
-		cacheKey := fmt.Sprintf("igdb:%d", parentID)
-		parentGame, ok := igdbCache[cacheKey]
+		parentGame, ok := fetchIGDBParent(parentID)
 		if !ok {
-			var results []igdbGameResponse
-			q := fmt.Sprintf("%s where id = %d; limit 1;", igdbFields, parentID)
-			if err := queryIGDB(igdbGamesURL, q, &results); err != nil || len(results) == 0 {
-				continue
-			}
-			parentGame = normalizeIGDBGame(results[0])
-			igdbCache[cacheKey] = parentGame
+			continue
 		}
 		game = mergeIGDBFallback(game, parentGame)
 		if !needsIGDBFallback(game) {
@@ -536,6 +553,37 @@ func enrichFromIGDBParent(chosen igdbGameResponse, game IGDBGame) IGDBGame {
 		}
 	}
 	return game
+}
+
+// appendUniqueFold appends name unless it is empty or already present. Names
+// match by slug, so case, accents and punctuation are ignored: IGDB lists the
+// franchise "Viva Piñata" and the collection "Viva Pinata" on the same games.
+func appendUniqueFold(list []string, name string) []string {
+	if name == "" {
+		return list
+	}
+	for _, existing := range list {
+		if GameSlug(existing) == GameSlug(name) {
+			return list
+		}
+	}
+	return append(list, name)
+}
+
+// fetchIGDBParent loads (and caches) a parent or version-parent game by ID.
+func fetchIGDBParent(parentID int) (IGDBGame, bool) {
+	cacheKey := fmt.Sprintf("igdb:%d", parentID)
+	if parentGame, ok := igdbCache[cacheKey]; ok {
+		return parentGame, true
+	}
+	var results []igdbGameResponse
+	q := fmt.Sprintf("%s where id = %d; limit 1;", igdbFields, parentID)
+	if err := queryIGDB(igdbGamesURL, q, &results); err != nil || len(results) == 0 {
+		return IGDBGame{}, false
+	}
+	parentGame := normalizeIGDBGame(results[0])
+	igdbCache[cacheKey] = parentGame
+	return parentGame, true
 }
 
 // findGameByAndroidPackage returns the game file whose ids.android matches pkg,
