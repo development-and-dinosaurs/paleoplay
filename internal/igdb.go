@@ -223,9 +223,34 @@ func GetIGDBGame(query string) (IGDBGame, error) {
 	}
 
 	chosen := pickBestPlatformMatch(results, searchName, igdbAndroidPlatformID)
+	chosen = preferNamedParent(chosen, searchName)
 	game := enrichFromIGDBParent(chosen, normalizeIGDBGame(chosen))
 	igdbCache[query] = game
 	return game, nil
+}
+
+// preferNamedParent swaps a child entry (a season, DLC or edition) for its parent
+// when the parent's name is exactly what was searched. IGDB's search can rank
+// the children above the base game, or leave the base game out altogether:
+// "Pokémon GO" returns only seasons such as "Pokémon Go: Hidden Gems".
+func preferNamedParent(chosen igdbGameResponse, searchName string) igdbGameResponse {
+	if searchName == "" || strings.EqualFold(chosen.Name, searchName) {
+		return chosen
+	}
+	for _, parentID := range []int{chosen.VersionParent, chosen.ParentGame} {
+		if parentID == 0 || parentID == chosen.ID {
+			continue
+		}
+		var results []igdbGameResponse
+		q := fmt.Sprintf("%s where id = %d; limit 1;", igdbFields, parentID)
+		if err := queryIGDB(igdbGamesURL, q, &results); err != nil || len(results) == 0 {
+			continue
+		}
+		if strings.EqualFold(results[0].Name, searchName) {
+			return results[0]
+		}
+	}
+	return chosen
 }
 
 // GetIGDBGameBySteamID looks up a game on IGDB using its exact Steam App ID via
@@ -513,6 +538,25 @@ func enrichFromIGDBParent(chosen igdbGameResponse, game IGDBGame) IGDBGame {
 	return game
 }
 
+// findGameByAndroidPackage returns the game file whose ids.android matches pkg,
+// treating dots and underscores alike (screenshot filenames lose the difference).
+func findGameByAndroidPackage(pkg string) (GameFile, bool) {
+	if !looksLikePackageID(pkg) {
+		return GameFile{}, false
+	}
+	games, err := LoadAllGames(GamesDir)
+	if err != nil {
+		return GameFile{}, false
+	}
+	want := normalizePackageSeparators(pkg)
+	for _, g := range games {
+		if g.IDs.Android != "" && normalizePackageSeparators(g.IDs.Android) == want {
+			return g, true
+		}
+	}
+	return GameFile{}, false
+}
+
 func looksLikePackageID(s string) bool {
 	if strings.Contains(s, " ") || !strings.Contains(s, ".") {
 		return false
@@ -526,7 +570,12 @@ func looksLikePackageID(s string) bool {
 // filenames on group, and returns the ready-to-write PostData.
 func BuildAndroidPost(group *ImageGrouping) (PostData, error) {
 	query := group.Game
-	if looksLikePackageID(query) {
+	if gf, ok := findGameByAndroidPackage(query); ok && gf.IDs.IGDB != "" {
+		// Already linked in data/games/*.json (for example by a Takeout or usage
+		// import), so reuse that game's IGDB entry instead of searching by title.
+		fmt.Printf("  Matched %s to existing game %s (IGDB %s)\n", query, gf.Slug, gf.IDs.IGDB)
+		query = "igdb:" + gf.IDs.IGDB
+	} else if looksLikePackageID(query) {
 		fmt.Printf("  Resolving Google Play title for %s\n", query)
 		title, err := ResolvePlayStoreTitle(query)
 		if err != nil {

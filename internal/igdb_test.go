@@ -441,3 +441,92 @@ func TestNormalizeIGDBGameCrossoverFranchises(t *testing.T) {
 		})
 	}
 }
+
+func TestGetIGDBGamePrefersParentNamedLikeSearch(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(twitchTokenResponse{AccessToken: "test-token"})
+	}))
+	defer tokenSrv.Close()
+	igdbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := string(body)
+		switch {
+		case strings.Contains(q, `search "Pokémon GO"`):
+			// IGDB leaves the base game out and returns only its seasons.
+			json.NewEncoder(w).Encode([]igdbGameResponse{
+				{ID: 102873, Name: "Pokémon: Let's Go, Eevee!", Platforms: []int{130}, ParentGame: 1512},
+				{ID: 383003, Name: "Pokémon Go: Hidden Gems", Platforms: []int{34, 39}, ParentGame: 12515},
+			})
+		case strings.Contains(q, "where id = 12515"):
+			json.NewEncoder(w).Encode([]igdbGameResponse{{ID: 12515, Name: "Pokémon GO", Platforms: []int{34, 39}}})
+		case strings.Contains(q, `search "Some Game"`):
+			json.NewEncoder(w).Encode([]igdbGameResponse{
+				{ID: 1, Name: "Something Else", Platforms: []int{6}},
+				{ID: 2, Name: "Some Game: Season 3", Platforms: []int{34}, ParentGame: 3},
+			})
+		case strings.Contains(q, "where id = 3"):
+			json.NewEncoder(w).Encode([]igdbGameResponse{{ID: 3, Name: "Some Other Parent", Platforms: []int{34}}})
+		default:
+			json.NewEncoder(w).Encode([]igdbGameResponse{})
+		}
+	}))
+	defer igdbSrv.Close()
+
+	origTokenURL, origGamesURL := twitchTokenURL, igdbGamesURL
+	twitchTokenURL, igdbGamesURL = tokenSrv.URL, igdbSrv.URL
+	InitIGDB("cid", "csecret")
+	t.Cleanup(func() {
+		twitchTokenURL, igdbGamesURL = origTokenURL, origGamesURL
+		InitIGDB("", "")
+	})
+
+	game, err := GetIGDBGame("Pokémon GO")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if game.ID != 12515 || game.Name != "Pokémon GO" {
+		t.Fatalf("got %d %q, want the base game 12515", game.ID, game.Name)
+	}
+
+	// A parent with a different name is not swapped in.
+	game, err = GetIGDBGame("Some Game")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if game.ID != 2 {
+		t.Fatalf("got %d %q, want the season entry 2", game.ID, game.Name)
+	}
+}
+
+func TestFindGameByAndroidPackage(t *testing.T) {
+	tmp := t.TempDir()
+	origWD, _ := os.Getwd()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+	if err := os.MkdirAll(GamesDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"pokemon-go.json": `{"slug":"pokemon-go","name":"Pokémon GO","ids":{"igdb":"12515","android":"com.nianticlabs.pokemongo"}}`,
+		"dissidia.json":   `{"slug":"dissidia","name":"Dissidia","ids":{"igdb":"1","android":"com.square_enix.android_googleplay.DD"}}`,
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(GamesDir, name), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for pkg, want := range map[string]string{
+		"com.nianticlabs.pokemongo":             "pokemon-go",
+		"com.square.enix.android.googleplay.DD": "dissidia",
+		"com.example.unknown":                   "",
+		"Pokemon GO":                            "",
+	} {
+		gf, ok := findGameByAndroidPackage(pkg)
+		if got := map[bool]string{true: gf.Slug, false: ""}[ok]; got != want {
+			t.Errorf("findGameByAndroidPackage(%q) = %q, want %q", pkg, got, want)
+		}
+	}
+}
