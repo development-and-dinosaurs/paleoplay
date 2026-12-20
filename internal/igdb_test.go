@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -375,6 +376,18 @@ func TestNormalizeIGDBGameCrossoverFranchises(t *testing.T) {
 			wantFranchises: []string{"Kingdom Hearts", "Disney", "Final Fantasy"},
 		},
 		{
+			name: "bundle keeps every franchise it contains",
+			resp: igdbGameResponse{
+				Name:     "Sonic's Ultimate Genesis Collection",
+				GameType: 3,
+				Franchises: []igdbNamed{
+					{Name: "Sonic the Hedgehog"}, {Name: "Golden Axe"}, {Name: "Shinobi"}, {Name: "Phantasy Star"},
+				},
+				Collections: []igdbNamed{{Name: "Sega Vintage Collection"}},
+			},
+			wantFranchises: []string{"Sonic the Hedgehog", "Golden Axe", "Shinobi", "Phantasy Star", "Sega Vintage Collection"},
+		},
+		{
 			name: "crossover dump with primary franchise collapses to primary",
 			resp: igdbGameResponse{
 				Name:      "Mario Kart 8 Deluxe",
@@ -528,5 +541,38 @@ func TestFindGameByAndroidPackage(t *testing.T) {
 		if got := map[bool]string{true: gf.Slug, false: ""}[ok]; got != want {
 			t.Errorf("findGameByAndroidPackage(%q) = %q, want %q", pkg, got, want)
 		}
+	}
+}
+
+func TestKeepExactNameMatchesDropsFuzzyHits(t *testing.T) {
+	results := []igdbGameResponse{{Name: "Blender Bros"}, {Name: "BLENDER™"}, {Name: "Blender 2"}}
+	got := keepExactNameMatches(results, "Blender")
+	if len(got) != 1 || got[0].Name != "BLENDER™" {
+		t.Fatalf("got %v, want only BLENDER™", got)
+	}
+	if got := keepExactNameMatches(results[:1], "Blender"); len(got) != 0 {
+		t.Fatalf("got %v, want no match", got)
+	}
+}
+
+func TestEditionInheritsVersionParentSeries(t *testing.T) {
+	igdbCache["igdb:20058"] = IGDBGame{ID: 20058, Franchise: "Dynasty Warriors", Franchises: []string{"Dynasty Warriors", "Warriors Orochi"}}
+	defer delete(igdbCache, "igdb:20058")
+
+	chosen := igdbGameResponse{ID: 209081, VersionParent: 20058}
+	game := IGDBGame{ID: 209081, Name: "Warriors Orochi 3 Ultimate Definitive Edition", Franchise: "Dynasty Warriors", Franchises: []string{"Dynasty Warriors"},
+		Genres: []string{"Strategy"}, Developers: []string{"Omega Force"}, Publishers: []string{"Koei Tecmo"}, Tags: []string{"Action"}, ReleaseYear: 2022, CoverImageID: "x"}
+	got := enrichFromIGDBParent(chosen, game)
+	want := []string{"Dynasty Warriors", "Warriors Orochi"}
+	if !reflect.DeepEqual(got.Franchises, want) {
+		t.Fatalf("franchises = %v, want %v", got.Franchises, want)
+	}
+}
+
+func TestAppendUniqueFoldIgnoresAccentsAndCase(t *testing.T) {
+	got := appendUniqueFold([]string{"Viva Piñata"}, "Viva Pinata")
+	got = appendUniqueFold(got, "viva piñata")
+	if !reflect.DeepEqual(got, []string{"Viva Piñata"}) {
+		t.Fatalf("got %v, want only Viva Piñata", got)
 	}
 }

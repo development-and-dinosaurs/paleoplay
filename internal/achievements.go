@@ -13,8 +13,10 @@ import (
 	"strings"
 )
 
-// UnlockedAchievement is a single unlocked Steam achievement with its unlock
-// timestamp and global player unlock percentage.
+// UnlockedAchievement is a single unlocked achievement with its unlock
+// timestamp and global player unlock percentage. Steam fills ID, Rarity and
+// Icon. Imported Xbox achievements use "xbox:"-prefixed IDs and carry
+// Gamerscore; imported PSN trophies carry Type (bronze/silver/gold/platinum).
 type UnlockedAchievement struct {
 	ID          string  `json:"id"`
 	Name        string  `json:"name"`
@@ -22,6 +24,8 @@ type UnlockedAchievement struct {
 	UnlockTime  int64   `json:"unlockTime"`
 	Rarity      float64 `json:"rarity,omitempty"`
 	Icon        string  `json:"icon,omitempty"`
+	Gamerscore  int     `json:"gamerscore,omitempty"`
+	Type        string  `json:"type,omitempty"`
 }
 
 // GameAchievements holds the achievement summary and unlocked history for one

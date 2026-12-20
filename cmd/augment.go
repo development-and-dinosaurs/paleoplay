@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -54,6 +55,9 @@ each game whose paleoplay version is older than the current format (or pass
 			}
 			fmt.Printf("Augmenting %s\n", g.Slug)
 			if err := internal.AugmentGame(g); err != nil {
+				if errors.Is(err, internal.ErrIGDBUnavailable) {
+					log.Fatalf("stopping augment at %s: %v", g.Slug, err)
+				}
 				fmt.Printf("  Error augmenting %s: %v\n", g.Slug, err)
 			}
 		}

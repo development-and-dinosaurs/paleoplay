@@ -19,6 +19,7 @@ const GamesDir = "data/games"
 // GameIDs holds external store/database identifiers for a game.
 type GameIDs struct {
 	Steam    string `json:"steam,omitempty"`
+	Nintendo string `json:"nintendo,omitempty"`
 	IGDB     string `json:"igdb,omitempty"`
 	IGDBSlug string `json:"igdbSlug,omitempty"`
 	PSN      string `json:"psn,omitempty"`
@@ -52,28 +53,31 @@ type GameAchievementsRecord struct {
 
 // GameFile is the canonical one-file-per-game JSON schema stored in data/games/<slug>.json.
 type GameFile struct {
-	Slug         string                  `json:"slug"`
-	Name         string                  `json:"name"`
-	IDs          GameIDs                 `json:"ids,omitempty"`
-	Platforms    []string                `json:"platforms,omitempty"`
-	ReleaseYear  int                     `json:"releaseYear,omitempty"`
-	Cover        string                  `json:"cover,omitempty"`
-	Genres       []string                `json:"genres,omitempty"`
-	Developers   []string                `json:"developers,omitempty"`
-	Publishers   []string                `json:"publishers,omitempty"`
-	Franchises   []string                `json:"franchises,omitempty"`
-	Tags         []string                `json:"tags,omitempty"`
-	SteamTags    []string                `json:"steamTags,omitempty"`
-	Playtime     *GamePlaytime           `json:"playtime,omitempty"`
-	FirstPlayed  string                  `json:"firstPlayed,omitempty"`
-	LastPlayed   string                  `json:"lastPlayed,omitempty"`
-	Status       string                  `json:"status,omitempty"`
-	Rating       int                     `json:"rating,omitempty"`
-	Notes        string                  `json:"notes,omitempty"`
-	Sessions     []GameSession           `json:"sessions,omitempty"`
-	Achievements *GameAchievementsRecord `json:"achievements,omitempty"`
-	Hidden       bool                    `json:"hidden,omitempty"`
-	Paleoplay    int                     `json:"paleoplay,omitempty"`
+	Slug        string        `json:"slug"`
+	Name        string        `json:"name"`
+	IDs         GameIDs       `json:"ids,omitempty"`
+	Platforms   []string      `json:"platforms,omitempty"`
+	ReleaseYear int           `json:"releaseYear,omitempty"`
+	Cover       string        `json:"cover,omitempty"`
+	Genres      []string      `json:"genres,omitempty"`
+	Developers  []string      `json:"developers,omitempty"`
+	Publishers  []string      `json:"publishers,omitempty"`
+	Franchises  []string      `json:"franchises,omitempty"`
+	Tags        []string      `json:"tags,omitempty"`
+	SteamTags   []string      `json:"steamTags,omitempty"`
+	Playtime    *GamePlaytime `json:"playtime,omitempty"`
+	FirstPlayed string        `json:"firstPlayed,omitempty"`
+	LastPlayed  string        `json:"lastPlayed,omitempty"`
+	// ApproximateDate marks undated retro games whose first/last played
+	// dates are only a year (or a guess); the site shows them as "~YYYY".
+	ApproximateDate bool                    `json:"approximateDate,omitempty"`
+	Status          string                  `json:"status,omitempty"`
+	Rating          int                     `json:"rating,omitempty"`
+	Notes           string                  `json:"notes,omitempty"`
+	Sessions        []GameSession           `json:"sessions,omitempty"`
+	Achievements    *GameAchievementsRecord `json:"achievements,omitempty"`
+	Hidden          bool                    `json:"hidden,omitempty"`
+	Paleoplay       int                     `json:"paleoplay,omitempty"`
 }
 
 // GameFilePath returns data/games/<slug>.json.
@@ -348,12 +352,13 @@ func MergeSteamAchievementsIntoGames(dir string, store map[string]GameAchievemen
 		if !ok || ach.Total == 0 {
 			continue
 		}
+		unlocked := mergeNonSteamUnlocks(ach.Unlocked, g.Achievements)
 		g.Achievements = &GameAchievementsRecord{
-			Total:               ach.Total,
-			UnlockedCount:       ach.UnlockedCount,
+			Total:               max(ach.Total, len(unlocked)),
+			UnlockedCount:       len(unlocked),
 			PerfectedAt:         ach.PerfectedAt,
 			LastPlaytimeMinutes: ach.LastPlaytimeMinutes,
-			Unlocked:            ach.Unlocked,
+			Unlocked:            unlocked,
 		}
 		if err := WriteGameFile(g); err != nil {
 			return updated, err
@@ -361,4 +366,39 @@ func MergeSteamAchievementsIntoGames(dir string, store map[string]GameAchievemen
 		updated++
 	}
 	return updated, nil
+}
+
+// isNonSteamUnlock reports whether an unlocked achievement came from another
+// platform's import (Xbox achievements have "xbox:" IDs and gamerscore; PSN
+// trophies have a grade type) rather than from the Steam API.
+func isNonSteamUnlock(u UnlockedAchievement) bool {
+	return strings.HasPrefix(u.ID, "xbox:") || u.Gamerscore > 0 || u.Type != ""
+}
+
+// mergeNonSteamUnlocks returns the Steam unlocks plus any non-Steam unlocks
+// from the existing record whose names Steam doesn't already list, so a game
+// played on both Steam and Xbox/PSN keeps its console history when Steam
+// achievements are re-synced.
+func mergeNonSteamUnlocks(steam []UnlockedAchievement, existing *GameAchievementsRecord) []UnlockedAchievement {
+	if existing == nil {
+		return steam
+	}
+	seen := make(map[string]bool, len(steam))
+	for _, u := range steam {
+		seen[strings.ToLower(u.Name)] = true
+	}
+	var extra []UnlockedAchievement
+	for _, u := range existing.Unlocked {
+		if !isNonSteamUnlock(u) || seen[strings.ToLower(u.Name)] {
+			continue
+		}
+		seen[strings.ToLower(u.Name)] = true
+		extra = append(extra, u)
+	}
+	if len(extra) == 0 {
+		return steam
+	}
+	out := make([]UnlockedAchievement, 0, len(extra)+len(steam))
+	out = append(out, extra...)
+	return append(out, steam...)
 }

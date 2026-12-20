@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"errors"
 	"unicode"
 
 	"fmt"
@@ -12,7 +13,11 @@ import (
 	"time"
 )
 
-var PaleoplayVersion = 6
+// PaleoplayVersion is stamped on each game file by augment. Bump it whenever
+// the metadata augment writes changes (new fields, new IGDB mapping rules) so
+// that "paleoplay augment" refreshes existing games without --force.
+// 7: IGDB collections merged into franchises, crossover franchise cap.
+var PaleoplayVersion = 7
 
 type PostData struct {
 	Date         string   `yaml:"dates"`
@@ -298,6 +303,21 @@ func AugmentPost(postData PostData) {
 // AugmentGame refreshes IGDB/Steam metadata, releaseYear, and local cover art
 // on a single data/games/<slug>.json file while preserving sessions, playtime,
 // achievements, and manual notes/status/rating.
+// coverKey names an existing game's cover after its file slug, so games whose
+// slug differs from their display name (older imports such as "c-c3") keep
+// their existing cover instead of gaining a duplicate.
+func coverKey(g GameFile) string {
+	if g.Slug != "" {
+		return g.Slug
+	}
+	return g.Name
+}
+
+// ErrIGDBUnavailable means an IGDB request failed for a reason other than "no
+// match" (bad credentials, rate limiting, outage). Augment stops on it rather
+// than writing degraded metadata for every remaining game.
+var ErrIGDBUnavailable = errors.New("IGDB unavailable")
+
 func AugmentGame(g GameFile) error {
 	if g.IDs.Steam == "" && g.IDs.IGDB != "" {
 		if !IGDBConfigured() {
@@ -305,6 +325,9 @@ func AugmentGame(g GameFile) error {
 		}
 		igdbGame, err := GetIGDBGame("igdb:" + g.IDs.IGDB)
 		if err != nil {
+			if !errors.Is(err, ErrIGDBNotFound) {
+				return fmt.Errorf("%w: %v", ErrIGDBUnavailable, err)
+			}
 			return err
 		}
 		if igdbGame.Slug != "" {
@@ -322,7 +345,7 @@ func AugmentGame(g GameFile) error {
 		if igdbGame.ReleaseYear > 0 {
 			g.ReleaseYear = igdbGame.ReleaseYear
 		}
-		if cover, err := EnsureCover(g.Name, "", igdbGame.CoverImageID); err == nil {
+		if cover, err := EnsureCover(coverKey(g), "", igdbGame.CoverImageID); err == nil {
 			g.Cover = cover
 		}
 		g.Paleoplay = PaleoplayVersion
@@ -332,7 +355,15 @@ func AugmentGame(g GameFile) error {
 	if g.IDs.Steam != "" {
 		steamId := g.IDs.Steam
 		if IGDBConfigured() {
-			igdbGame, err := GetIGDBGameBySteamID(steamId, g.Name)
+			// Keep an IGDB link that's already recorded (it may have been
+			// corrected by hand) rather than re-resolving it from the Steam ID.
+			var igdbGame IGDBGame
+			var err error
+			if g.IDs.IGDB != "" {
+				igdbGame, err = GetIGDBGame("igdb:" + g.IDs.IGDB)
+			} else {
+				igdbGame, err = GetIGDBGameBySteamID(steamId, g.Name)
+			}
 			if err == nil {
 				g.IDs.IGDB = strconv.Itoa(igdbGame.ID)
 				if igdbGame.Slug != "" {
@@ -357,13 +388,19 @@ func AugmentGame(g GameFile) error {
 						g.Publishers = firstNonEmptySlice(g.Publishers, apiDetails.Publishers)
 					}
 				}
-				if cover, err := EnsureCover(g.Name, steamId, igdbGame.CoverImageID); err == nil {
+				if cover, err := EnsureCover(coverKey(g), steamId, igdbGame.CoverImageID); err == nil {
 					g.Cover = cover
 				}
 				g.Paleoplay = PaleoplayVersion
 				return WriteGameFile(g)
 			}
-			fmt.Printf("  IGDB lookup failed for %s (%s), falling back to Steam: %v\n", steamId, g.Name, err)
+			// Only fall back to Steam store metadata when IGDB genuinely has
+			// no match. Any other error (bad credentials, rate limit, outage)
+			// would otherwise overwrite good IGDB metadata with Steam's.
+			if !errors.Is(err, ErrIGDBNotFound) {
+				return fmt.Errorf("%w: %v", ErrIGDBUnavailable, err)
+			}
+			fmt.Printf("  No IGDB match for %s (%s), falling back to Steam: %v\n", steamId, g.Name, err)
 		}
 
 		apiDetails, err := cachedSteamApiDetails(steamId)
@@ -385,7 +422,7 @@ func AugmentGame(g GameFile) error {
 		g.Developers = apiDetails.Developers
 		g.Publishers = apiDetails.Publishers
 		g.Tags = storeDetails.Tags
-		if cover, err := EnsureCover(g.Name, steamId, ""); err == nil {
+		if cover, err := EnsureCover(coverKey(g), steamId, ""); err == nil {
 			g.Cover = cover
 		}
 		g.Paleoplay = PaleoplayVersion
