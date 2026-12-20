@@ -7,9 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"regexp"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -217,10 +215,6 @@ type Screenshot struct {
 	Date     time.Time
 }
 
-var regex = regexp.MustCompile(`[\\\/:\*\?|"<>]*`)
-
 func (s *Screenshot) FileName(number int) string {
-	game := strings.ToLower(strings.ReplaceAll(s.Game, " ", "-"))
-	date := s.Date.Format("2006-01-02")
-	return fmt.Sprintf("%s-%s-%d.webp", date, regex.ReplaceAllString(game, ""), number)
+	return ImageFileName(s.Date.Format("2006-01-02"), s.Game, number)
 }

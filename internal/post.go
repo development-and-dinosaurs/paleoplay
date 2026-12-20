@@ -1,7 +1,10 @@
 package internal
 
 import (
+	"unicode"
+
 	"fmt"
+	"golang.org/x/text/unicode/norm"
 	"regexp"
 	"sort"
 	"strconv"
@@ -33,9 +36,16 @@ type PostData struct {
 }
 
 var (
-	nonSlugRe    = regexp.MustCompile(`[^a-z0-9]+`)
-	multiSpaceRe = regexp.MustCompile(`\s+`)
+	nonSlugRe         = regexp.MustCompile(`[^a-z0-9]+`)
+	multiSpaceRe      = regexp.MustCompile(`\s+`)
 	trademarkReplacer = strings.NewReplacer("™", "", "®", "", "©", "")
+	// Apostrophe look-alikes: ASCII, curly quotes, modifier letter, grave, acute, prime.
+	apostropheReplacer = strings.NewReplacer("'", "", "’", "", "‘", "", "ʼ", "", "`", "", "´", "", "′", "")
+	// Lowercase letters with no Unicode decomposition to a base letter.
+	letterFoldReplacer = strings.NewReplacer(
+		"ß", "ss", "æ", "ae", "œ", "oe", "ø", "o", "ł", "l",
+		"đ", "d", "ð", "d", "þ", "th", "ı", "i", "ħ", "h",
+	)
 )
 
 // CleanGameName strips trademark/copyright symbols (™, ®, ©) and collapses extra spaces.
@@ -44,13 +54,35 @@ func CleanGameName(game string) string {
 	return strings.TrimSpace(multiSpaceRe.ReplaceAllString(s, " "))
 }
 
-// GameSlug returns a clean [a-z0-9-] slug for a game title, matching the
-// frontend slugify helper and avoiding trademark/punctuation characters in URLs.
+// GameSlug returns a clean [a-z0-9-] slug for a game title. It is the single
+// source of truth for game file names, cover names, image names and URLs, and
+// must stay in step with slugify in the gamelog frontend (src/lib/gamelog.ts).
+//
+// Accented letters are folded to ASCII ("Pokémon" -> "pokemon") and apostrophes
+// are removed ("Assassin's" -> "assassins"), so neither splits a word with a
+// hyphen. Any other run of characters outside [a-z0-9] becomes a single hyphen.
 func GameSlug(game string) string {
 	s := trademarkReplacer.Replace(game)
-	s = strings.NewReplacer("'", "", "’", "").Replace(strings.ToLower(strings.TrimSpace(s)))
+	s = apostropheReplacer.Replace(s)
+	s = foldToASCII(strings.ToLower(strings.TrimSpace(s)))
 	s = nonSlugRe.ReplaceAllString(s, "-")
 	return strings.Trim(s, "-")
+}
+
+// foldToASCII strips diacritics (é -> e, ñ -> n) by decomposing to NFKD and
+// dropping combining marks, after expanding letters that have no decomposition.
+// NFKD also maps compatibility forms such as full-width letters to ASCII.
+func foldToASCII(s string) string {
+	s = letterFoldReplacer.Replace(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range norm.NFKD.String(s) {
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func (p *PostData) FileName() string {

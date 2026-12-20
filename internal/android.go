@@ -387,8 +387,12 @@ func GroupAndroidScreenshots(screenshots []AndroidScreenshot) []ImageGrouping {
 	return groups
 }
 
-// ImageFileName builds the output .webp filename for a post's nth image (1-based).
+// ImageFileName builds the output .webp filename for a post's nth image (1-based),
+// using the same slug as the game's file and cover.
 func ImageFileName(date, game string, number int) string {
-	slug := strings.ToLower(strings.ReplaceAll(game, " ", "-"))
-	return fmt.Sprintf("%s-%s-%d.webp", date, regex.ReplaceAllString(slug, ""), number)
+	slug := GameSlug(game)
+	if slug == "" {
+		slug = "untitled"
+	}
+	return fmt.Sprintf("%s-%s-%d.webp", date, slug, number)
 }
