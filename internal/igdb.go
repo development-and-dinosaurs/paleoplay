@@ -326,12 +326,16 @@ func keepExactNameMatches(results []igdbGameResponse, name string) []igdbGameRes
 
 // pickBestPlatformMatch prefers games that match the search name and list the
 // target platform ID, falling back gracefully when IGDB omits the platform.
+// Names match by slug, so accents and punctuation don't matter: "Pokemon: Red
+// Version" matches "Pokémon Red Version" rather than a romhack IGDB ranks
+// above it.
 func pickBestPlatformMatch(results []igdbGameResponse, searchName string, platformID int) igdbGameResponse {
 	if searchName == "" || len(results) == 1 {
 		return results[0]
 	}
+	want := GameSlug(searchName)
 	for _, r := range results {
-		if strings.EqualFold(r.Name, searchName) && slices.Contains(r.Platforms, platformID) {
+		if GameSlug(r.Name) == want && slices.Contains(r.Platforms, platformID) {
 			return r
 		}
 	}
@@ -341,7 +345,7 @@ func pickBestPlatformMatch(results []igdbGameResponse, searchName string, platfo
 		}
 	}
 	for _, r := range results {
-		if strings.EqualFold(r.Name, searchName) {
+		if GameSlug(r.Name) == want {
 			return r
 		}
 	}

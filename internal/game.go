@@ -25,6 +25,9 @@ type GameIDs struct {
 	PSN      string `json:"psn,omitempty"`
 	Xbox     string `json:"xbox,omitempty"`
 	Android  string `json:"android,omitempty"`
+	// RetroAchievements is the RetroAchievements game ID for retro games
+	// played through RetroArch.
+	RetroAchievements string `json:"retroAchievements,omitempty"`
 }
 
 // GamePlaytime holds lifetime playtime totals across platforms.
@@ -370,9 +373,10 @@ func MergeSteamAchievementsIntoGames(dir string, store map[string]GameAchievemen
 
 // isNonSteamUnlock reports whether an unlocked achievement came from another
 // platform's import (Xbox achievements have "xbox:" IDs and gamerscore; PSN
-// trophies have a grade type) rather than from the Steam API.
+// trophies have a grade type; RetroAchievements have "ra:" IDs) rather than
+// from the Steam API.
 func isNonSteamUnlock(u UnlockedAchievement) bool {
-	return strings.HasPrefix(u.ID, "xbox:") || u.Gamerscore > 0 || u.Type != ""
+	return strings.HasPrefix(u.ID, "xbox:") || strings.HasPrefix(u.ID, raAchievementPrefix) || u.Gamerscore > 0 || u.Type != ""
 }
 
 // mergeNonSteamUnlocks returns the Steam unlocks plus any non-Steam unlocks

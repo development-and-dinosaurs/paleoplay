@@ -17,6 +17,7 @@ import (
 // timestamp and global player unlock percentage. Steam fills ID, Rarity and
 // Icon. Imported Xbox achievements use "xbox:"-prefixed IDs and carry
 // Gamerscore; imported PSN trophies carry Type (bronze/silver/gold/platinum).
+// RetroAchievements use "ra:"-prefixed IDs and carry Points and Hardcore.
 type UnlockedAchievement struct {
 	ID          string  `json:"id"`
 	Name        string  `json:"name"`
@@ -26,6 +27,8 @@ type UnlockedAchievement struct {
 	Icon        string  `json:"icon,omitempty"`
 	Gamerscore  int     `json:"gamerscore,omitempty"`
 	Type        string  `json:"type,omitempty"`
+	Points      int     `json:"points,omitempty"`
+	Hardcore    bool    `json:"hardcore,omitempty"`
 }
 
 // GameAchievements holds the achievement summary and unlocked history for one

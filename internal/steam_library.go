@@ -117,6 +117,12 @@ func SyncSteamLibraryToGames(dir string, owned []OwnedGame, maxNew int) (created
 
 	for _, o := range candidates {
 		appID := strconv.Itoa(o.AppID)
+		if appID == RetroArchSteamAppID {
+			// RetroArch's time belongs to the games played in it, which the
+			// retroarch command tracks, not to a game of its own.
+			skipped++
+			continue
+		}
 		if _, ok := bySteamID[appID]; ok {
 			skipped++
 			continue
