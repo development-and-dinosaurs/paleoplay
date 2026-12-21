@@ -33,7 +33,7 @@ func createTestTakeoutZip(t *testing.T, path string, entries map[string]string) 
 }
 
 func TestFindLatestAndParseTakeoutZip(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := chdirTemp(t) // BuildAndroidTakeoutOutputs writes game files under GamesDir
 
 	// Unrelated/browser-only zip (should be skipped)
 	createTestTakeoutZip(t, filepath.Join(tmp, "takeout-20261213T115325Z-001.zip"), map[string]string{

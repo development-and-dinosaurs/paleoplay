@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -72,7 +73,7 @@ func GetOwnedGames(user string) ([]OwnedGame, string, error) {
 	if err := callSteamApi("IPlayerService/GetOwnedGames/v1/", params, &resp); err != nil {
 		return nil, steamID, err
 	}
-	return resp.Response.Games, steamID, nil
+	return withoutRetroArch(resp.Response.Games), steamID, nil
 }
 
 // WritePlaytime writes a deterministic JSON map of played games (>0 minutes)
@@ -244,4 +245,11 @@ func writeJSONFile(path string, v any) error {
 		return fmt.Errorf("could not write %s: %w", path, err)
 	}
 	return nil
+}
+
+// withoutRetroArch drops RetroArch's Steam app from a library listing. Its
+// time belongs to the games played in it, which the retroarch command
+// credits, so Steam playtime, daily deltas and game files never count it.
+func withoutRetroArch(games []OwnedGame) []OwnedGame {
+	return slices.DeleteFunc(games, func(g OwnedGame) bool { return strconv.Itoa(g.AppID) == RetroArchSteamAppID })
 }
