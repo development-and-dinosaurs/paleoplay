@@ -109,37 +109,8 @@ func publishAndroidPost(group *internal.ImageGrouping) ([]string, error) {
 		return nil, err
 	}
 
-	images := make([][]byte, len(group.Images))
-	errs := make([]error, len(group.Images))
-	var wg sync.WaitGroup
-	fmt.Printf("  Compressing %d images through Tinify\n", len(group.Images))
-	for i, image := range group.Images {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			tinyImage, err := internal.TinifyFile(image.Source)
-			if err != nil {
-				errs[i] = err
-				return
-			}
-			images[i] = tinyImage
-			fmt.Printf("  Compressed %s (%d bytes)\n", image.Destination, len(tinyImage))
-		}()
-	}
-	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
+	if err := compressLocalImages(group.Images); err != nil {
 		return nil, err
-	}
-
-	if err := os.MkdirAll("static/images/posts/", 0777); err != nil {
-		return nil, fmt.Errorf("could not create images directory: %w", err)
-	}
-	for i, image := range group.Images {
-		destination := "static/images/posts/" + image.Destination
-		if err := os.WriteFile(destination, images[i], 0777); err != nil {
-			return nil, fmt.Errorf("could not write %s: %w", destination, err)
-		}
-		fmt.Printf("  Wrote %s\n", destination)
 	}
 	if cover, err := internal.EnsureCover(postData.Game, "", postData.CoverImageID); err == nil {
 		postData.Cover = cover
@@ -148,6 +119,44 @@ func publishAndroidPost(group *internal.ImageGrouping) ([]string, error) {
 		return nil, err
 	}
 	return internal.Map(group.Images, func(i internal.Image) string { return i.Screenshot }), nil
+}
+
+// compressLocalImages compresses local images through Tinify in parallel, then
+// writes them to the posts image folder once all of them have succeeded.
+func compressLocalImages(images []internal.Image) error {
+	compressed := make([][]byte, len(images))
+	errs := make([]error, len(images))
+	var wg sync.WaitGroup
+	fmt.Printf("  Compressing %d images through Tinify\n", len(images))
+	for i, image := range images {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tinyImage, err := internal.TinifyFile(image.Source)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			compressed[i] = tinyImage
+			fmt.Printf("  Compressed %s (%d bytes)\n", image.Destination, len(tinyImage))
+		}()
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+
+	if err := os.MkdirAll("static/images/posts/", 0777); err != nil {
+		return fmt.Errorf("could not create images directory: %w", err)
+	}
+	for i, image := range images {
+		destination := "static/images/posts/" + image.Destination
+		if err := os.WriteFile(destination, compressed[i], 0777); err != nil {
+			return fmt.Errorf("could not write %s: %w", destination, err)
+		}
+		fmt.Printf("  Wrote %s\n", destination)
+	}
+	return nil
 }
 
 func init() {
