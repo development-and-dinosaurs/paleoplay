@@ -188,6 +188,10 @@ var (
 	romExtRe = regexp.MustCompile(`(?i)\.(zip|7z|sfc|smc|nes|fds|gb|gbc|gba|nds|n64|z64|v64|md|gen|smd|32x|sms|gg|pce|a26|a78|lnx|ws|wsc|ngp|ngc|vb|bin|cue|iso|chd|pbp|cso|rvz|m3u)$`)
 	// RetroAchievements markers such as "~Hack~ " or "~Homebrew~ ".
 	raMarkerRe = regexp.MustCompile(`~[^~]*~\s*`)
+	// Leading contest/ID prefixes such as "1278 - " in "[SHC] [contest2025] 1278 - ...".
+	leadingNumPrefixRe = regexp.MustCompile(`^\d+\s+-\s+`)
+	// Trailing version suffixes such as " v1-3" or " v1.0".
+	trailingVersionRe = regexp.MustCompile(`(?i)\s+v\d+(?:[._-]\d+)*$`)
 	// "Legend of Zelda, The" followed by an optional subtitle.
 	trailingArticleRe = regexp.MustCompile(`^(.+?), (The|A|An)(\s*(?:[:\-].*)?)$`)
 )
@@ -198,6 +202,7 @@ var (
 //	"Legend of Zelda, The - A Link to the Past (USA).sfc" -> "The Legend of Zelda: A Link to the Past"
 //	"~Hack~ Super Mario World [Subset - Bonus]"           -> "Super Mario World"
 //	"Pokemon Red Version | Pokemon Blue Version"           -> "Pokemon Red Version"
+//	"Hatsune_Miku_Bomb_Squad_v1-3"                         -> "Hatsune Miku Bomb Squad"
 func CleanRetroTitle(s string) string {
 	s = strings.TrimSpace(s)
 	s = romExtRe.ReplaceAllString(s, "")
@@ -206,7 +211,10 @@ func CleanRetroTitle(s string) string {
 	}
 	s = raMarkerRe.ReplaceAllString(s, "")
 	s = romTagRe.ReplaceAllString(s, "")
+	s = strings.ReplaceAll(s, "_", " ")
 	s = strings.TrimSpace(multiSpaceRe.ReplaceAllString(s, " "))
+	s = leadingNumPrefixRe.ReplaceAllString(s, "")
+	s = trailingVersionRe.ReplaceAllString(s, "")
 	// No-Intro names use " - " where the title has a colon.
 	s = strings.ReplaceAll(s, " - ", ": ")
 	if m := trailingArticleRe.FindStringSubmatch(s); m != nil {

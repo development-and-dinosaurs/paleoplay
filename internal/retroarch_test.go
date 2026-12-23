@@ -23,8 +23,12 @@ func TestCleanRetroTitle(t *testing.T) {
 		"Final Fantasy VII (USA) (Disc 1)":                   "Final Fantasy VII",
 		"Mr.Do!":                                             "Mr.Do!",
 		"Super Mario Bros. 3":                                "Super Mario Bros. 3",
-		"Castlevania - Symphony of the Night (USA) [!].chd":  "Castlevania: Symphony of the Night",
-		"Adventures of Batman & Robin, The (USA)":            "The Adventures of Batman & Robin",
+		"Castlevania - Symphony of the Night (USA) [!].chd":                    "Castlevania: Symphony of the Night",
+		"Adventures of Batman & Robin, The (USA)":                              "The Adventures of Batman & Robin",
+		"Hatsune_Miku_Bomb_Squad_v1-3":                                         "Hatsune Miku Bomb Squad",
+		"[SHC] [contest2025] 1278 - Hatsune Miku in Sonic 1 (by Team Brickheads)": "Hatsune Miku in Sonic 1",
+		"1942 (USA)":                                                           "1942",
+		"Street Fighter V (USA)":                                               "Street Fighter V",
 	}
 	for in, want := range cases {
 		if got := CleanRetroTitle(in); got != want {
@@ -452,6 +456,57 @@ func TestRetroPlatform(t *testing.T) {
 		if got := retroPlatform(tt.raConsole, tt.cores, tt.prev, tt.existing); got != tt.want {
 			t.Errorf("%s: got %q, want %q", tt.name, got, tt.want)
 		}
+	}
+}
+
+func TestSyncRetroArchReusesStoredContentMapping(t *testing.T) {
+	tmp := chdirTemp(t)
+	playtimePath := filepath.Join(tmp, "data", "retroarch-playtime.json")
+	if err := WriteGameFile(GameFile{
+		Slug:      "hatsune-miku-bomb-squad",
+		Name:      "Hatsune Miku Bomb Squad!",
+		IDs:       GameIDs{IGDB: "312961", RetroAchievements: "30725"},
+		Platforms: []string{"Game Boy Color"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store := RetroArchPlaytimeStore{
+		ByGame: map[string]RetroArchPlaytimeGame{
+			"hatsune-miku-bomb-squad": {
+				Name:      "Hatsune Miku Bomb Squad!",
+				Content:   []string{"Hatsune_Miku_Bomb_Squad_v1-3"},
+				RAGameIDs: []string{"30725"},
+				IgdbId:    "312961",
+				Platform:  "Game Boy Color",
+				Minutes:   38,
+			},
+		},
+		Daily: map[string]map[string]int{},
+	}
+	if err := writeJSONFile(playtimePath, store); err != nil {
+		t.Fatal(err)
+	}
+	res, err := SyncRetroArchIntoGames(RetroArchSyncInput{
+		Runtimes:     []RetroArchRuntime{{Content: "Hatsune_Miku_Bomb_Squad_v1-3", Minutes: 45, LastPlayed: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)}},
+		PlaytimePath: playtimePath,
+		GamesDir:     GamesDir,
+		Now:          time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Games != 1 || res.Created != 0 {
+		t.Fatalf("result = %+v, want 1 updated and 0 created", res)
+	}
+	g, err := ReadGameFile(GameFilePath("hatsune-miku-bomb-squad"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Playtime == nil || g.Playtime.Minutes != 45 || g.Playtime.ByPlatform["Game Boy Color"] != 45 {
+		t.Errorf("playtime = %+v, want 45m on Game Boy Color", g.Playtime)
+	}
+	if _, err := os.Stat(GameFilePath("hatsune-miku-bomb-squad-v1-3")); !os.IsNotExist(err) {
+		t.Errorf("unexpected stub file created for hatsune-miku-bomb-squad-v1-3")
 	}
 }
 

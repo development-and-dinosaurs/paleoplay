@@ -132,6 +132,27 @@ func SyncRetroArchIntoGames(in RetroArchSyncInput) (RetroArchSyncResult, error) 
 		}
 	}
 
+	store, hadPrev, err := loadRetroArchPlaytimeStore(in.PlaytimePath)
+	if err != nil {
+		return res, err
+	}
+	byContent := make(map[string]string)
+	storeSlugs := make([]string, 0, len(store.ByGame))
+	for slug := range store.ByGame {
+		storeSlugs = append(storeSlugs, slug)
+	}
+	sort.Strings(storeSlugs)
+	for _, slug := range storeSlugs {
+		if _, ok := bySlug[slug]; !ok {
+			continue
+		}
+		for _, c := range store.ByGame[slug].Content {
+			if key := strings.ToLower(strings.TrimSpace(c)); key != "" {
+				byContent[key] = slug
+			}
+		}
+	}
+
 	cache := make(map[string]retroTarget)
 	resolve := func(raID, title string, keys ...string) retroTarget {
 		override, hasOverride := lookupRetroOverride(in.Overrides, append(keys, raAchievementPrefix+raID)...)
@@ -243,7 +264,16 @@ func SyncRetroArchIntoGames(in RetroArchSyncInput) (RetroArchSyncResult, error) 
 		if r.Minutes <= 0 {
 			continue
 		}
-		t := resolve("", r.Content, r.Content, CleanRetroTitle(r.Content))
+		var t retroTarget
+		if _, hasOverride := lookupRetroOverride(in.Overrides, r.Content, CleanRetroTitle(r.Content)); !hasOverride {
+			if slug, ok := byContent[strings.ToLower(strings.TrimSpace(r.Content))]; ok {
+				g := bySlug[slug]
+				t = retroTarget{slug: g.Slug, name: g.Name, igdbID: g.IDs.IGDB, ignored: g.Hidden}
+			}
+		}
+		if t.slug == "" && !t.ignored {
+			t = resolve("", r.Content, r.Content, CleanRetroTitle(r.Content))
+		}
 		if t.ignored {
 			res.Ignored++
 			continue
@@ -255,11 +285,6 @@ func SyncRetroArchIntoGames(in RetroArchSyncInput) (RetroArchSyncResult, error) 
 		if r.LastPlayed.After(a.lastPlayed) {
 			a.lastPlayed = r.LastPlayed
 		}
-	}
-
-	store, hadPrev, err := loadRetroArchPlaytimeStore(in.PlaytimePath)
-	if err != nil {
-		return res, err
 	}
 
 	prevPlatforms := make(map[string]string, len(store.ByGame))
