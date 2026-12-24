@@ -576,3 +576,14 @@ func TestAppendUniqueFoldIgnoresAccentsAndCase(t *testing.T) {
 		t.Fatalf("got %v, want only Viva Piñata", got)
 	}
 }
+
+func TestPickBestPlatformMatchPrefersExactNameOverPlatformOnly(t *testing.T) {
+	results := []igdbGameResponse{
+		{ID: 2271, Name: "Monster Hunter 3 Ultimate", Platforms: []int{igdbAndroidPlatformID}},
+		{ID: 69721, Name: "Monster Hunter", Platforms: []int{8}}, // PS2 only
+	}
+	got := pickBestPlatformMatch(results, "Monster Hunter", igdbAndroidPlatformID)
+	if got.ID != 69721 {
+		t.Fatalf("picked %d %q, want 69721 Monster Hunter", got.ID, got.Name)
+	}
+}

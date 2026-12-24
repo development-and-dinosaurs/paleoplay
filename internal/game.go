@@ -103,6 +103,14 @@ func ReadGameFile(path string) (GameFile, error) {
 
 // WriteGameFile writes g deterministically to data/games/<slug>.json.
 func WriteGameFile(g GameFile) error {
+	return WriteGameFileTo(GamesDir, g)
+}
+
+// WriteGameFileTo writes g deterministically to <dir>/<slug>.json.
+func WriteGameFileTo(dir string, g GameFile) error {
+	if dir == "" {
+		dir = GamesDir
+	}
 	if g.Slug == "" {
 		g.Slug = GameSlug(g.Name)
 	}
@@ -116,7 +124,7 @@ func WriteGameFile(g GameFile) error {
 		return g.Sessions[i].Platform < g.Sessions[j].Platform
 	})
 	recomputeGameDates(&g)
-	return writeJSONFile(GameFilePath(g.Slug), g)
+	return writeJSONFile(filepath.Join(dir, g.Slug+".json"), g)
 }
 
 func recomputeGameDates(g *GameFile) {

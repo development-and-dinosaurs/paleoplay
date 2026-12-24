@@ -657,7 +657,7 @@ func MergeAndroidTakeoutIntoGames(dir string, ptStore AndroidPlaytimeStore, achS
 			}
 		}
 
-		if err := WriteGameFile(g); err == nil {
+		if err := WriteGameFileTo(dir, g); err == nil {
 			bySlug[g.Slug] = g
 			if g.IDs.Android != "" {
 				byAndroid[g.IDs.Android] = g.Slug

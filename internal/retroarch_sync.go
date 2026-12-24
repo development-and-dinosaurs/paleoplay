@@ -142,13 +142,30 @@ func SyncRetroArchIntoGames(in RetroArchSyncInput) (RetroArchSyncResult, error) 
 		storeSlugs = append(storeSlugs, slug)
 	}
 	sort.Strings(storeSlugs)
+	contentScore := make(map[string]int)
 	for _, slug := range storeSlugs {
 		if _, ok := bySlug[slug]; !ok {
 			continue
 		}
-		for _, c := range store.ByGame[slug].Content {
-			if key := strings.ToLower(strings.TrimSpace(c)); key != "" {
+		e := store.ByGame[slug]
+		score := 0
+		if len(e.RAGameIDs) > 0 {
+			score += 4
+		}
+		if e.IgdbId != "" {
+			score += 2
+		}
+		if e.Platform != "" && e.Platform != RetroArchPlatform {
+			score += 1
+		}
+		for _, c := range e.Content {
+			key := strings.ToLower(strings.TrimSpace(c))
+			if key == "" {
+				continue
+			}
+			if _, exists := byContent[key]; !exists || score > contentScore[key] {
 				byContent[key] = slug
+				contentScore[key] = score
 			}
 		}
 	}
