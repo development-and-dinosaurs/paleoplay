@@ -364,6 +364,82 @@ func TestPickBestPlatformMatchIgnoresAccentsAndPunctuation(t *testing.T) {
 	}
 }
 
+func TestMergeAndroidTakeoutIntoGamesWritesToTargetDir(t *testing.T) {
+	cwd := chdirTemp(t)
+	targetDir := filepath.Join(t.TempDir(), "custom-games")
+	if err := os.MkdirAll(targetDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	store := AndroidPlaytimeStore{
+		ByGame: map[string]AndroidPlaytimeGame{
+			"outlanders": {Name: "Outlanders", PackageName: "com.example.outlanders", Minutes: 65, FirstPlayed: "2026-12-23", LastPlayed: "2026-12-23"},
+		},
+	}
+	updated, err := MergeAndroidTakeoutIntoGames(targetDir, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated != 1 {
+		t.Fatalf("updated = %d, want 1", updated)
+	}
+	if _, err := os.Stat(filepath.Join(targetDir, "outlanders.json")); err != nil {
+		t.Fatalf("expected file in targetDir, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, GamesDir, "outlanders.json")); err == nil {
+		t.Fatalf("unexpected file written to CWD %s", GamesDir)
+	}
+}
+
+func TestSyncRetroArchPrefersEnrichedEntryOnDuplicateContent(t *testing.T) {
+	tmp := chdirTemp(t)
+	if err := WriteGameFile(GameFile{Slug: "hatsune-miku-bomb-squad", Name: "Hatsune Miku Bomb Squad!", Platforms: []string{"Game Boy Color"}, IDs: GameIDs{IGDB: "312961", RetroAchievements: "30725"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteGameFile(GameFile{Slug: "hatsune-miku-bomb-squad-v1-3", Name: "Hatsune_Miku_Bomb_Squad_v1-3", Platforms: []string{RetroArchPlatform}}); err != nil {
+		t.Fatal(err)
+	}
+	playtimePath := filepath.Join(tmp, "data", "retroarch-playtime.json")
+	if err := writeJSONFile(playtimePath, RetroArchPlaytimeStore{
+		ByGame: map[string]RetroArchPlaytimeGame{
+			"hatsune-miku-bomb-squad": {
+				Name:      "Hatsune Miku Bomb Squad!",
+				Content:   []string{"Hatsune_Miku_Bomb_Squad_v1-3"},
+				RAGameIDs: []string{"30725"},
+				IgdbId:    "312961",
+				Platform:  "Game Boy Color",
+				Minutes:   37,
+			},
+			"hatsune-miku-bomb-squad-v1-3": {
+				Name:     "Hatsune_Miku_Bomb_Squad_v1-3",
+				Content:  []string{"Hatsune_Miku_Bomb_Squad_v1-3"},
+				Platform: RetroArchPlatform,
+				Minutes:  38,
+			},
+		},
+		Daily: map[string]map[string]int{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runtimes := []RetroArchRuntime{
+		{Content: "Hatsune_Miku_Bomb_Squad_v1-3", Minutes: 40, LastPlayed: time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)},
+	}
+	if _, err := SyncRetroArchIntoGames(RetroArchSyncInput{
+		Runtimes:     runtimes,
+		PlaytimePath: playtimePath,
+		GamesDir:     GamesDir,
+		Now:          time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := ReadGameFile(GameFilePath("hatsune-miku-bomb-squad"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Playtime == nil || g.Playtime.ByPlatform["Game Boy Color"] != 40 {
+		t.Fatalf("expected enriched game to receive 40m, got %+v", g.Playtime)
+	}
+}
+
 func TestSyncRetroArchKeepsSubsetsOutOfTheGame(t *testing.T) {
 	tmp := chdirTemp(t)
 	// A game file from an earlier build: RetroArch platform, subset ID and

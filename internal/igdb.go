@@ -340,12 +340,12 @@ func pickBestPlatformMatch(results []igdbGameResponse, searchName string, platfo
 		}
 	}
 	for _, r := range results {
-		if slices.Contains(r.Platforms, platformID) {
+		if GameSlug(r.Name) == want {
 			return r
 		}
 	}
 	for _, r := range results {
-		if GameSlug(r.Name) == want {
+		if slices.Contains(r.Platforms, platformID) {
 			return r
 		}
 	}
